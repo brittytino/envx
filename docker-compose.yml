@@ -1,0 +1,14 @@
+# Quick start:  docker compose up -d   ->   http://localhost:8080
+services:
+  envx:
+    build: .
+    # image: ghcr.io/brittytino/envx:latest
+    restart: unless-stopped
+    ports: ["8080:8080"]
+    volumes: ["envx-data:/data"]
+    environment:
+      # ENVX_PUBLIC_URL: https://env.example.com   # used for invite links + secure cookies
+      # ENVX_MASTER_KEY: ""                        # generate with: envx keygen (default: auto-generated inside the volume)
+      ENVX_SIGNUP: invite                          # invite | open
+volumes:
+  envx-data:

@@ -1,0 +1,292 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  envx - self-hosted environment variable manager. ONE self-contained stack: its own VPC, one small
+  instance, one encrypted data volume. It does not use or modify any existing VPC, role, bucket or key.
+  Delete the stack to remove it (the data volume is snapshotted first; the master-key secret is retained).
+
+Parameters:
+  ImageUri:
+    Type: String
+    Description: Container image for envx (must support the chosen CPU architecture).
+    Default: ghcr.io/brittytino/envx:latest
+  Architecture:
+    Type: String
+    Default: arm64
+    AllowedValues: [arm64, x86_64]
+    Description: arm64 pairs with t4g.* (cheapest). Use x86_64 with t3.*.
+  InstanceType:
+    Type: String
+    Default: t4g.micro
+    Description: t4g.nano is enough for small teams; t4g.micro gives headroom.
+  DomainName:
+    Type: String
+    Default: ""
+    Description: >
+      Optional. If set, point this DNS A-record at the stack's Elastic IP (see Outputs) and Caddy will
+      obtain a free HTTPS certificate automatically. If empty, the service runs on plain HTTP at the IP
+      (fine for a first look; use a domain for real use).
+  AllowedCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: Who may reach the web port. Restrict to your office/VPN range for extra safety.
+  SignupMode:
+    Type: String
+    Default: invite
+    AllowedValues: [invite, open]
+  DataVolumeGiB:
+    Type: Number
+    Default: 8
+    MinValue: 4
+    MaxValue: 500
+
+Conditions:
+  HasDomain: !Not [!Equals [!Ref DomainName, ""]]
+
+Resources:
+  # ---------------------------------------------------------------- network (dedicated)
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.77.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-vpc" }]
+  Igw:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-igw" }]
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Igw }
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.77.0.0/26
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-public" }]
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttach
+    Properties: { RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Igw }
+  RouteAssoc:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref Subnet, RouteTableId: !Ref RouteTable }
+
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: envx web (80/443 only, no SSH - use SSM Session Manager)
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref AllowedCidr }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: !Ref AllowedCidr }
+
+  # ---------------------------------------------------------------- master key (kept off the data volume)
+  MasterKeySecret:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub "envx master key seed for ${AWS::StackName}. Without it the data volume cannot be decrypted - do not delete."
+      GenerateSecretString:
+        PasswordLength: 64
+        ExcludePunctuation: true
+
+  # Optional GitHub login. Leave empty to disable; fill in later (see docs/GITHUB.md), then run `sudo envx-update`.
+  GitHubOAuthSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Description: !Sub "envx GitHub OAuth app credentials for ${AWS::StackName} (client_id, client_secret). Empty = GitHub login off."
+      SecretString: '{"client_id":"","client_secret":""}'
+
+  # ---------------------------------------------------------------- identity (least privilege)
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: "sts:AssumeRole" }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore   # shell access without opening SSH
+      Policies:
+        - PolicyName: read-own-secrets
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: [!Ref MasterKeySecret, !Ref GitHubOAuthSecret]
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: { Roles: [!Ref InstanceRole] }
+
+  # ---------------------------------------------------------------- storage
+  DataVolume:
+    Type: AWS::EC2::Volume
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      Size: !Ref DataVolumeGiB
+      VolumeType: gp3
+      Encrypted: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-data" }
+        - { Key: envx-backup, Value: !Ref "AWS::StackName" }
+
+  # ---------------------------------------------------------------- compute
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    Properties: { Domain: vpc }
+
+  Instance:
+    Type: AWS::EC2::Instance
+    DependsOn: [IgwAttach, DefaultRoute]
+    Properties:
+      ImageId: !Sub "{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-${Architecture}}}"
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref InstanceProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds: [!Ref SecurityGroup]
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 2 }   # IMDSv2 only (2 hops: containers)
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 12, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}" }]
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euxo pipefail
+            exec > >(tee /var/log/envx-bootstrap.log) 2>&1
+
+            dnf install -y docker
+            systemctl enable --now docker
+
+            # ---- persistent data volume (attached separately by CloudFormation) ----
+            VOL="${DataVolume}"; VOL="${!VOL/-/}"
+            DEV="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${!VOL}"
+            for i in $(seq 1 90); do [ -e "$DEV" ] && break; sleep 5; done
+            [ -e "$DEV" ] || { echo "data volume never appeared"; exit 1; }
+            blkid "$DEV" || mkfs.ext4 -L envxdata "$DEV"
+            mkdir -p /mnt/envx
+            grep -q /mnt/envx /etc/fstab || echo "$DEV /mnt/envx ext4 defaults,noatime,nofail 0 2" >> /etc/fstab
+            mount -a
+            chown 65532:65532 /mnt/envx
+            chmod 700 /mnt/envx
+
+            # ---- config: rebuilt from Secrets Manager on every start; secrets never live on the data volume ----
+            mkdir -p /etc/envx && chmod 700 /etc/envx
+            cat > /usr/local/bin/envx-configure <<'CFG'
+            #!/bin/bash
+            set -euo pipefail
+            SECRET=$(aws secretsmanager get-secret-value --secret-id "${MasterKeySecret}" --region "${AWS::Region}" --query SecretString --output text)
+            KEY=$(printf %s "$SECRET" | openssl dgst -sha256 -binary | base64 -w0)
+            GH=$(aws secretsmanager get-secret-value --secret-id "${GitHubOAuthSecret}" --region "${AWS::Region}" --query SecretString --output text)
+            GH_ID=$(printf %s "$GH" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("client_id",""))')
+            GH_SECRET=$(printf %s "$GH" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("client_secret",""))')
+            umask 077
+            {
+              echo "ENVX_MASTER_KEY=$KEY"
+              echo "ENVX_PUBLIC_URL=${PublicUrl}"
+              echo "ENVX_SIGNUP=${SignupMode}"
+              echo "ENVX_TRUST_PROXY=1"
+              echo "ENVX_DATA_DIR=/data"
+              echo "ENVX_ADDR=:8080"
+              if [ -n "$GH_ID" ] && [ -n "$GH_SECRET" ]; then
+                echo "ENVX_GITHUB_CLIENT_ID=$GH_ID"
+                echo "ENVX_GITHUB_CLIENT_SECRET=$GH_SECRET"
+              fi
+            } > /etc/envx/env
+            CFG
+            chmod +x /usr/local/bin/envx-configure
+            /usr/local/bin/envx-configure
+            cat > /etc/envx/Caddyfile <<CADDYEOF
+            ${CaddySite} {
+              encode gzip
+              reverse_proxy envx:8080
+            }
+            CADDYEOF
+
+            # ---- run (private docker network; only Caddy is published) ----
+            docker network inspect envx >/dev/null 2>&1 || docker network create envx
+            docker rm -f envx caddy 2>/dev/null || true
+            docker pull "${ImageUri}"
+            docker run -d --name envx --restart unless-stopped --network envx \
+              -v /mnt/envx:/data --env-file /etc/envx/env "${ImageUri}"
+            docker run -d --name caddy --restart unless-stopped --network envx -p 80:80 -p 443:443 \
+              -v /etc/envx/Caddyfile:/etc/caddy/Caddyfile:ro -v caddy_data:/data caddy:2-alpine
+
+            # ---- helper:  sudo envx-update [image]   (re-reads secrets, pulls, restarts; data is untouched) ----
+            cat > /usr/local/bin/envx-update <<'UPD'
+            #!/bin/bash
+            set -e
+            IMG="${!1:-IMAGE_PLACEHOLDER}"
+            /usr/local/bin/envx-configure
+            docker pull "$IMG"
+            docker rm -f envx
+            docker run -d --name envx --restart unless-stopped --network envx -v /mnt/envx:/data --env-file /etc/envx/env "$IMG"
+            UPD
+            sed -i "s#IMAGE_PLACEHOLDER#${ImageUri}#" /usr/local/bin/envx-update
+            chmod +x /usr/local/bin/envx-update
+          - PublicUrl: !If [HasDomain, !Sub "https://${DomainName}", !Sub "http://${ElasticIp}"]
+            CaddySite: !If [HasDomain, !Ref DomainName, ":80"]
+
+  EipAssociation:
+    Type: AWS::EC2::EIPAssociation
+    Properties: { AllocationId: !GetAtt ElasticIp.AllocationId, InstanceId: !Ref Instance }
+
+  DataAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties: { InstanceId: !Ref Instance, VolumeId: !Ref DataVolume, Device: /dev/sdf }
+
+  # ---------------------------------------------------------------- daily snapshots of the data volume
+  SnapshotRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: dlm.amazonaws.com }, Action: "sts:AssumeRole" }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSDataLifecycleManagerServiceRole
+  SnapshotPolicy:
+    Type: AWS::DLM::LifecyclePolicy
+    Properties:
+      Description: envx daily data volume snapshots - keeps 14
+      State: ENABLED
+      ExecutionRoleArn: !GetAtt SnapshotRole.Arn
+      PolicyDetails:
+        ResourceTypes: [VOLUME]
+        TargetTags: [{ Key: envx-backup, Value: !Ref "AWS::StackName" }]
+        Schedules:
+          - Name: daily
+            CreateRule: { Interval: 24, IntervalUnit: HOURS, Times: ["03:00"] }
+            RetainRule: { Count: 14 }
+            CopyTags: true
+
+Outputs:
+  ElasticIp:
+    Description: Public IP. If you set DomainName, create a DNS A-record pointing here.
+    Value: !Ref ElasticIp
+  Url:
+    Description: Open this to create the first (administrator) account.
+    Value: !If [HasDomain, !Sub "https://${DomainName}", !Sub "http://${ElasticIp}"]
+  ShellAccess:
+    Description: Shell without SSH (needs the AWS CLI + Session Manager plugin).
+    Value: !Sub "aws ssm start-session --target ${Instance}"
+  GitHubOAuthSecretArn:
+    Description: Optional - put your GitHub OAuth app here to enable "Continue with GitHub" (docs/GITHUB.md).
+    Value: !Ref GitHubOAuthSecret
+  GitHubCallbackUrl:
+    Description: Use this as the "Authorization callback URL" of your GitHub OAuth app.
+    Value: !If [HasDomain, !Sub "https://${DomainName}/api/auth/github/callback", !Sub "http://${ElasticIp}/api/auth/github/callback"]
+  MasterKeySecretArn:
+    Description: RETAINED when the stack is deleted. Needed to decrypt snapshots of the data volume.
+    Value: !Ref MasterKeySecret

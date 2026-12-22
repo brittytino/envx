@@ -1,0 +1,9 @@
+/data/
+/envx
+/dist/
+*.db
+*.db-*
+master.key
+.env
+.env.*
+!.envx.json

@@ -1,0 +1,161 @@
+# envx
+
+**Share environment variables with your whole team — and CI — from one place. Free, open source, one tiny binary.**
+
+No more pasting `.env` files into chat. A new teammate runs three commands and has the exact same environment as everyone else.
+
+```bash
+git clone your-repo && cd your-repo
+envx login
+envx run -- npm run dev        # variables are injected; nothing is written to disk
+```
+
+## Why envx
+
+- **One static binary (~12 MB)** — server, CLI and web UI together. Embedded SQLite, no database to run.
+- **Personal or team.** Every account gets a personal workspace for hobby projects; create organizations for teams, with roles and invites.
+- **Monorepo-native.** One repo → many services. Shared variables apply everywhere; each service overrides what it needs. `cd apps/api && envx run -- …` picks the right service automatically.
+- **Private repos just work.** Secrets never live in git. The only file you commit is `.envx.json` (server, org, project, service paths — no secrets). envx never reads your code.
+- **Safe by default.** AES-256-GCM encryption, per-environment access (developers can't read production), version history with rollback, audit log, scoped read-only tokens for CI.
+- **GitHub-native.** Sign in with GitHub, `envx login --web` from any terminal, and sync variables into **GitHub Actions secrets** (repos or environments, private repos included) — see [docs/GITHUB.md](docs/GITHUB.md).
+- **Mobile friendly.** The web UI is an installable PWA — check or fix a variable from your phone.
+- **Free. Forever.** MIT licensed. No billing, no telemetry, no feature paywall.
+
+## Quick start (server)
+
+**Docker**
+```bash
+docker compose up -d            # http://localhost:8080
+```
+or
+```bash
+docker run -d -p 8080:8080 -v envx-data:/data ghcr.io/brittytino/envx:latest
+```
+
+**Binary**
+```bash
+./envx server                   # data in ./data  (ENVX_DATA_DIR)
+```
+
+**AWS** — one isolated CloudFormation stack: see [docs/DEPLOY-AWS.md](docs/DEPLOY-AWS.md).
+
+Open the URL and create the first account. It becomes the administrator; everyone else joins by invite.
+
+## Quick start (your repo)
+
+```bash
+envx login                          # email + password, once per machine
+envx init --create --scan           # creates the project; finds every .env* (even in sub-folders) and uploads it
+git add .envx.json && git commit    # safe: no secrets inside
+envx run -- npm run dev
+```
+
+### Everyday commands
+
+| Command | What it does |
+|---|---|
+| `envx run [-e env] [-s service] -- cmd` | Run `cmd` with variables injected (exit code & signals pass through) |
+| `envx pull [-o file] [--all]` | Write `.env` (`--all`: one per service folder in a monorepo) |
+| `envx push [file] [--replace]` | Upload a `.env` (unchanged keys don't create new versions) |
+| `envx set KEY=VAL …` / `envx set KEY` | Set variables (the second form prompts, keeping values out of shell history) |
+| `envx unset KEY …` · `envx get KEY` · `envx ls [--reveal]` | Delete / read / list |
+| `envx diff development production` | Which keys are missing or different between environments |
+| `envx services add api apps/api` | Register a monorepo service |
+| `envx token create --name ci -e production -s api` | Read-only token for CI / servers |
+| `envx invite teammate@co.com --role member` | Invite link for an organization |
+| `envx login --web` | Sign in through the browser (works with GitHub accounts) |
+| `envx github connect \| add \| sync \| status` | Sync variables to GitHub Actions secrets |
+
+Defaults: environment `development` (override with `-e`, `ENVX_ENV` or `"environment"` in `.envx.json`). Production writes ask for confirmation in a terminal.
+
+### Monorepo layout
+
+```
+my-repo/
+├── .envx.json            ← committed, no secrets
+├── apps/api/             ← service "api"
+├── apps/web/             ← service "web"
+└── services/worker/      ← service "worker"
+```
+```json
+{
+  "server": "https://env.example.com",
+  "org": "acme",
+  "project": "shop",
+  "services": { "api": "apps/api", "web": "apps/web", "worker": "services/worker" }
+}
+```
+`DATABASE_URL` defined once as **shared** is available to all three; `PORT` is set per service. The service whose path contains your current directory is used, or force one with `-s`.
+
+### GitHub: login & Actions secrets
+
+```bash
+envx login --web                         # approve in the browser (GitHub or password) — no password typed in the terminal
+envx github connect acme/shop            # fine-grained token with "Secrets: read & write" on that one repo
+envx github add -e production -s api --prefix API_    # api's production variables → repo secrets API_*
+envx github sync                         # or leave auto-sync on: every change is pushed within seconds
+```
+envx only ever updates or deletes secrets it created itself. Full guide: [docs/GITHUB.md](docs/GITHUB.md).
+
+### CI (GitHub Actions example)
+
+Create a token: `envx token create --name github-actions -e production` and save it as the repository secret `ENVX_TOKEN`.
+
+```yaml
+- name: Install envx
+  run: |
+    curl -fsSL https://github.com/brittytino/envx/releases/latest/download/envx-linux-amd64 -o envx
+    sudo install envx /usr/local/bin/envx
+- run: envx run -e production -s api -- ./deploy.sh
+  env:
+    ENVX_SERVER: https://env.example.com
+    ENVX_TOKEN: ${{ secrets.ENVX_TOKEN }}
+```
+Works for private repositories — the token is the only credential, and it can be limited to one environment and one service.
+
+## Access model
+
+| Role | Can |
+|---|---|
+| **viewer** | read environments whose *read* role allows it |
+| **member** | + create projects/services, write allowed environments |
+| **admin** | + manage environments, tokens, members, see the audit log |
+| **owner** | + manage owners |
+
+Each environment has a minimum *read* role and *write* role. Defaults: `development` readable by everyone / writable by members, `staging` members, `production` **admins only**. Tokens are read-only and scoped.
+
+## Security
+
+- Values are encrypted with **AES-256-GCM** using a per-project key; project keys are wrapped by a master key (`ENVX_MASTER_KEY`, or an auto-generated `master.key` beside the database). Ciphertext is bound to its project/environment/service/key.
+- Passwords: **argon2id**. Tokens: 256-bit random, only SHA-256 hashes stored, shown once.
+- Cookies are `HttpOnly` + `SameSite=Strict`, CSRF header required, strict CSP, login rate limiting.
+- Every read-for-pull, write, rollback, token and membership change is in the audit log. Values are never logged.
+- **Be aware:** this is server-side encryption — the server must be able to decrypt in order to hand values to your team and CI. Protect the host and the master key. Run behind HTTPS. Back up the data volume *and* the master key. See [docs/PLAN.md](docs/PLAN.md#5-security-model).
+
+## Configuration
+
+| Variable | Default | |
+|---|---|---|
+| `ENVX_ADDR` | `:8080` | listen address |
+| `ENVX_DATA_DIR` | `./data` | database + (default) master key location |
+| `ENVX_MASTER_KEY` | auto | base64 32 bytes — generate with `envx keygen` |
+| `ENVX_PUBLIC_URL` | – | public https URL; enables `Secure` cookies and correct invite links |
+| `ENVX_SIGNUP` | `invite` | `invite` (admins invite people) or `open` |
+| `ENVX_GITHUB_CLIENT_ID` / `ENVX_GITHUB_CLIENT_SECRET` | – | enables **Continue with GitHub** (OAuth app; [setup](docs/GITHUB.md)) |
+| `ENVX_GITHUB_URL` / `ENVX_GITHUB_API` | github.com | for GitHub Enterprise Server |
+| `ENVX_TRUST_PROXY` | off | set `1` only behind a reverse proxy you control (trusts `X-Forwarded-For`) |
+
+CLI: `ENVX_SERVER`, `ENVX_TOKEN`, `ENVX_ENV`, `ENVX_SERVICE`.
+
+## Develop
+
+```bash
+make test        # vet + unit/integration tests
+make run         # build and start on :8080
+make release     # cross-compile into ./dist
+```
+Layout: `internal/server` (API), `internal/github` (GitHub client), `internal/cli`, `internal/vault` (crypto), `internal/db` (SQLite + migrations), `web/` (UI, embedded). See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
