@@ -27,6 +27,8 @@ var projectSealed = []sealed{
 	{"the change request", "change_requests", "payload", []string{"id"}, func(_ string, k []string) string { return string(payloadAAD(k[0])) }},
 	{"the webhook", "webhooks", "config_enc", []string{"id"}, func(_ string, k []string) string { return string(hookAAD(k[0])) }},
 	{"the GitHub token", "integrations", "token_enc", []string{"id"}, func(p string, _ []string) string { return string(tokenAAD(p)) }},
+	{"the hosting token", "hosting", "token_enc", []string{"id"}, func(_ string, k []string) string { return string(hostingAAD(k[0])) }},
+	{"the deploy hook", "hosting_targets", "hook_enc", []string{"id"}, func(_ string, k []string) string { return string(hostingHookAAD(k[0])) }},
 	{"a personal value of", "personal_values", "value", []string{"user_id", "env_id", "service_id", "key"}, func(p string, k []string) string {
 		return "personal|" + p + "|" + k[1] + "|" + k[2] + "|" + k[0] + "|" + k[3] // see personal.go
 	}},

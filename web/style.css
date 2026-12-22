@@ -237,3 +237,8 @@ table.list th{font-weight:500;white-space:nowrap}table.list td{overflow-wrap:bre
 .live-note svg{vertical-align:-.2em;margin-right:.5rem}.live-note.bad{color:var(--danger)}
 .qr{display:block;width:200px;height:200px;background:#fff;border-radius:var(--r);margin:.6rem 0}.qr path{fill:#000}
 @media(max-width:480px){header.top{gap:.4rem}header.top .btn{padding-left:.7rem;padding-right:.7rem}header.top select{flex:1 1 auto}}
+
+.choices{border-top:1px solid var(--border);padding:.5rem 0;margin:0}.choices .check{margin:.6rem 0}.choices .block{margin-top:.05rem}.choices .check input{margin-top:.15rem}
+.guide{display:flex;gap:1rem;align-items:center;flex-wrap:wrap;border:1px solid var(--text);border-radius:var(--r);padding:.9rem 1.1rem;margin:0 0 1.4rem}.guide p{margin:.1rem 0 0}
+.steps li.done{padding:.7rem 0;color:var(--muted)}.steps li.done h3{margin:0;font-size:1.25rem}.steps li.done .n{font-size:1.4rem;color:var(--ok)}
+.pill{font-family:Manrope,system-ui,sans-serif;letter-spacing:0}

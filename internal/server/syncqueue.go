@@ -98,7 +98,7 @@ func (s *syncState) hold(ctx context.Context, projID string) (release func(), er
 		select {
 		case <-h.done:
 		case <-ctx.Done():
-			return nil, errf(503, "envx is still busy with this project's GitHub sync, try again in a moment")
+			return nil, errf(503, "envx is still busy sending this project's variables, try again in a moment")
 		}
 	}
 }

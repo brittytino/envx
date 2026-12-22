@@ -886,3 +886,31 @@ func TestIntegrationsOverview(t *testing.T) {
 		t.Fatal("the trash isn't an integration", r)
 	}
 }
+
+// A secret that GitHub refused was never envx's own. One that got too long keeps what is there.
+func TestRefusedSecretStaysFree(t *testing.T) {
+	c, gh := synced(t, nil)
+	startSync(t, appOf(c.tc))
+	gh.set(func() {
+		gh.refuse = func(r *http.Request) (int, map[string]string, string) {
+			if r.Method == "PUT" && strings.HasSuffix(r.URL.Path, "/ODD") {
+				return 422, nil, "no"
+			}
+			return 0, nil, ""
+		}
+	})
+	c.put(200, c.owner, "main", map[string]string{"ODD": "envx", "BIG": "small"})
+	c.target(201, c.admin, map[string]any{"env": "main"})
+	waitFor(t, "the other one", func() bool { v, _ := gh.get(gh.repoSecrets, "BIG"); return v == "small" })
+	waitFor(t, "the refusal", func() bool {
+		return strings.HasPrefix(list(c.expect(200, c.admin, "GET", c.p+"/github", nil), "targets")[0]["last_status"].(string), "error")
+	})
+	gh.set(func() { gh.refuse = nil; gh.repoSecrets["ODD"] = "by hand" })
+	c.put(200, c.owner, "main", map[string]string{"BIG": strings.Repeat("x", 49<<10)})
+	c.expect(202, c.admin, "POST", c.p+"/github/sync", nil)
+	c.quiet()
+	odd, _ := gh.get(gh.repoSecrets, "ODD")
+	if big, _ := gh.get(gh.repoSecrets, "BIG"); odd != "by hand" || big != "small" {
+		t.Fatalf("%q %q", odd, big)
+	}
+}

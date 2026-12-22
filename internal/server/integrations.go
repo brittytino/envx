@@ -56,6 +56,10 @@ func (a *App) handleIntegrations(w http.ResponseWriter, r *http.Request, p *Prin
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"github": conns, "webhooks": hooks})
+	hosts, err := a.hostingRows(`p.org_id=? AND p.deleted_at=0`, o.ID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]any{"github": conns, "webhooks": hooks, "hosting": hosts})
 	return nil
 }

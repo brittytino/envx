@@ -517,6 +517,9 @@ func endSessions(tx querier, uid string) error {
 	if _, err := tx.Exec(`DELETE FROM tokens WHERE user_id=? AND kind<>'service'`, uid); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM app_grants WHERE user_id=?`, uid); err != nil {
+		return err
+	}
 	_, err := tx.Exec(`DELETE FROM resets WHERE user_id=?`, uid)
 	return err
 }
@@ -679,6 +682,7 @@ func (a *App) deleteUser(p *Principal, u *account, force bool) (kept, projects i
 	}
 	for _, q := range []string{ // what they could still use, or somebody could still use in their name
 		`DELETE FROM tokens WHERE user_id=? AND kind<>'service'`,
+		`DELETE FROM app_grants WHERE user_id=?`,
 		`DELETE FROM invites WHERE invited_by=?`,
 		`DELETE FROM project_access WHERE subject_kind='user' AND subject_id=?`,
 		`UPDATE tokens SET owner_id='' WHERE owner_id=?`,

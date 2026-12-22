@@ -213,7 +213,7 @@ func (a *App) disown(uid string) error {
 	defer tx.Rollback()
 	for _, q := range []string{
 		`UPDATE users SET pw_hash='` + noPassword + `',totp_enabled=0,totp_secret=NULL,totp_last=0,recovery_codes='[]' WHERE id=?`,
-		`DELETE FROM tokens WHERE user_id=?`, `DELETE FROM resets WHERE user_id=?`, `DELETE FROM identities WHERE user_id=?`,
+		`DELETE FROM tokens WHERE user_id=?`, `DELETE FROM app_grants WHERE user_id=?`, `DELETE FROM resets WHERE user_id=?`, `DELETE FROM identities WHERE user_id=?`,
 	} {
 		if _, err := tx.Exec(q, uid); err != nil {
 			return err

@@ -17,7 +17,9 @@ Neither feature gives envx access to your source code.
    (for an organization: the organization's *Settings → Developer settings*).
 2. **Homepage URL:** your envx URL, e.g. `https://env.example.com`
    **Authorization callback URL:** `https://env.example.com/api/auth/github/callback`
-3. Generate a client secret, then start envx with:
+3. Generate a client secret. Paste it with the client ID under **Server → GitHub sign-in**. That page also shows the two addresses above, ready to copy, and checks the secret before saving.
+
+   Or start envx with these, which then win over the web app:
 
    ```bash
    ENVX_PUBLIC_URL=https://env.example.com

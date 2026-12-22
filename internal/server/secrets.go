@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -164,7 +165,20 @@ func (a *App) handleSecretsList(w http.ResponseWriter, r *http.Request, p *Princ
 	if err != nil {
 		return err
 	}
-	if err := a.auditUse(p, sc, "secrets.view", "view", fmt.Sprintf("%d keys", len(items))); err != nil {
+	if q.Get("names") == "1" { // without values there is nothing to put into the log of who saw what
+		for i := range items {
+			items[i].Value = ""
+		}
+		writeJSON(w, 200, map[string]any{"secrets": items, "can_write": sc.acc.canWrite(sc.env)})
+		return nil
+	}
+	detail := fmt.Sprintf("%d keys", len(items))
+	if o := q.Get("only"); o != "" {
+		want := strings.Split(o, ",")
+		items = slices.DeleteFunc(items, func(it item) bool { return !slices.Contains(want, it.Key) })
+		detail = plural(len(items), "key", "keys") + ": " + strings.Join(sorted(itemMap(items)), ", ")
+	}
+	if err := a.auditUse(p, sc, "secrets.view", "view", detail); err != nil {
 		return err
 	}
 	writeJSON(w, 200, map[string]any{"secrets": items, "can_write": sc.acc.canWrite(sc.env)})
@@ -259,7 +273,7 @@ func (a *App) applyWith(p *Principal, sc *scopeCtx, action string, ch change, ac
 		}
 	}
 	pid, eid, sid, at := sc.acc.Proj.ID, sc.env.ID, sc.svcID, now() // one moment for the whole change, so it can be found again
-	res := &changeResult{Created: []string{}, Updated: []string{}, Deleted: []string{}}
+	res, blind := &changeResult{Created: []string{}, Updated: []string{}, Deleted: []string{}}, p.blind(sc.acc.Org)
 
 	keys := make([]string, 0, len(set))
 	for k := range set {
@@ -274,16 +288,16 @@ func (a *App) applyWith(p *Principal, sc *scopeCtx, action string, ch change, ac
 		if err != nil && err != sql.ErrNoRows {
 			return nil, err
 		}
-		if exists {
+		if exists && !blind {
 			old, err := vault.Open(dek, cur, aad(pid, eid, sid, k))
 			if err == nil && (string(old) == v || (!ch.Exact && hasRef(string(old)) && expanded[k] == v)) {
 				res.Unchanged++
 				continue
 			}
-			if skipExisting {
-				res.Skipped++
-				continue
-			}
+		}
+		if exists && skipExisting {
+			res.Skipped++
+			continue
 		}
 		enc, err := vault.Seal(dek, []byte(v), aad(pid, eid, sid, k))
 		if err != nil {
@@ -364,7 +378,7 @@ func (a *App) applyWith(p *Principal, sc *scopeCtx, action string, ch change, ac
 		if err := a.writeEvent(tx, ev, countUse(p, sc, "change")); err != nil {
 			return nil, err
 		}
-		if err := a.markSync(tx, sc); err != nil { // part of the change, so that a restart can't lose it
+		if err := errors.Join(a.markSync(tx, sc), a.markHosting(tx, sc)); err != nil { // part of the change, so that a restart can't lose it
 			return nil, err
 		}
 	}
@@ -374,6 +388,7 @@ func (a *App) applyWith(p *Principal, sc *scopeCtx, action string, ch change, ac
 	if ev != nil {
 		a.alert(ev)
 		a.sync.wake()
+		a.hosting.wake()
 		a.notify(sc, p.Actor(), action, what, res)
 	}
 	return res, nil

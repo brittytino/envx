@@ -57,6 +57,10 @@ type Config struct {
 	// Scheduled copies of the database.
 	BackupDir               string
 	BackupHours, BackupKeep int
+	// AppHosts are websites, next to claude.ai, that people may connect to envx as an app (MCP).
+	AppHosts []string
+	// HostingAPI replaces the address of a hosting provider's API (for tests).
+	HostingAPI map[string]string
 	// MetricsToken protects GET /metrics; without it the page doesn't exist.
 	MetricsToken string
 	// LogRequests writes one line per request to the server's log.
@@ -99,6 +103,7 @@ func ConfigFromEnv() Config {
 		BackupDir:            os.Getenv("ENVX_BACKUP_DIR"),
 		BackupHours:          num("ENVX_BACKUP_HOURS", 24),
 		BackupKeep:           num("ENVX_BACKUP_KEEP", 7),
+		AppHosts:             strings.FieldsFunc(strings.ToLower(os.Getenv("ENVX_APP_HOSTS")), func(r rune) bool { return r == ',' || r == ' ' }),
 		MetricsToken:         os.Getenv("ENVX_METRICS_TOKEN"),
 		LogRequests:          os.Getenv("ENVX_LOG_REQUESTS") == "1",
 		AllowPrivateWebhooks: os.Getenv("ENVX_ALLOW_PRIVATE_WEBHOOKS") == "1",
@@ -117,6 +122,9 @@ type App struct {
 	fed     federation   // identity providers for single sign-on and keyless CI
 	sync    syncState    // GitHub sync coordination
 	hooks   hookQueues   // webhook deliveries under way
+	apps    appStore     // apps like Claude that are being connected
+	hosting syncState    // copies at hosting providers
+	mux     *http.ServeMux
 
 	ctx     context.Context
 	stop    context.CancelFunc
@@ -137,11 +145,13 @@ func New(cfg Config, ui fs.FS) (*App, http.Handler, error) {
 	a.cliAuth.init()
 	a.otp.init()
 	a.sync.init()
+	a.hosting.init()
+	a.apps.init()
 	if a.sealKey, err = a.serverKey("audit_seal"); err != nil {
 		return nil, nil, err
 	}
 	if cfg.SyncDelay > 0 {
-		a.sync.delay = cfg.SyncDelay
+		a.sync.delay, a.hosting.delay = cfg.SyncDelay, cfg.SyncDelay
 	}
 	return a, a.routes(ui), nil
 }
@@ -161,6 +171,7 @@ func Run(cfg Config, ui fs.FS) error {
 	go a.janitor()
 	go a.streamAudit()
 	go a.syncLoop()
+	go a.hostingLoop()
 	go a.backupLoop()
 	srv := &http.Server{
 		Addr: cfg.Addr, Handler: h,
@@ -224,6 +235,13 @@ type Token struct {
 	MFA                                                 bool   // a second factor was checked for this session
 	AllowedIPs                                          string
 	CreatedAt                                           int64
+	Values                                              bool // an app that may read values
+}
+
+// blind: an app that must not learn values. It isn't told either whether one that it sends was there already, because
+// that would confirm a guess.
+func (p *Principal) blind(o *Org) bool {
+	return p.Tok != nil && p.Tok.Kind == "app" && (!p.Tok.Values || o.Policy.AIApps != "")
 }
 
 func (p *Principal) Actor() string {
@@ -464,6 +482,11 @@ func unavailable(err error) error {
 
 // authenticate finds out who is calling. The error says why a credential was refused, if there is more to say.
 func (a *App) authenticate(r *http.Request) (*Principal, error) {
+	if p, ok := r.Context().Value(insideCall{}).(*Principal); ok { // a tool of a connected app (mcp.go)
+		q := *p
+		q.held = nil
+		return &q, nil
+	}
 	var raw string
 	cookie := false
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
@@ -914,6 +937,10 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	a.routesPersonal(mux)
 	a.routesInsights(mux)
 	a.routesReviews(mux)
+	a.routesSetup(mux)
+	a.routesApps(mux)
+	a.routesHosting(mux)
+	a.mux = mux
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, errNotFound) })
 

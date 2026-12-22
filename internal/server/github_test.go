@@ -91,6 +91,10 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	// OAuth
 	mux.HandleFunc("POST /login/oauth/access_token", func(w http.ResponseWriter, r *http.Request) {
 		r.ParseForm()
+		if r.Form.Get("client_secret") != "csecret" {
+			json.NewEncoder(w).Encode(map[string]string{"error": "incorrect_client_credentials"})
+			return
+		}
 		if r.Form.Get("code") != "good-code" || r.Form.Get("client_secret") != "csecret" {
 			json.NewEncoder(w).Encode(map[string]string{"error": "bad_verification_code", "error_description": "The code passed is incorrect or expired."})
 			return

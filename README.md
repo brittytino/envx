@@ -2,7 +2,7 @@
 
 ![Three Renaissance scholars crowded around a glowing laptop, with the words One .env for everyone](site/og.jpg)
 
-[Website](https://brittytino.github.io/envx/) · [Deploy on AWS](docs/DEPLOY-AWS.md) · [For admins](docs/ADMIN.md) · [GitHub](docs/GITHUB.md) · [Commands](docs/CLI.md)
+[Website](https://brittytino.github.io/envx/) · **[Getting started](docs/GETTING-STARTED.md)** · [Deploy on AWS](docs/DEPLOY-AWS.md) · [For admins](docs/ADMIN.md) · [GitHub](docs/GITHUB.md) · [Hosting providers](docs/HOSTING.md) · [Claude](docs/CLAUDE-CONNECTOR.md) · [Commands](docs/CLI.md)
 
 **One .env for everyone: your team, your servers and your builds. Free, open source, one small program you host yourself.**
 
@@ -23,6 +23,8 @@ envx run -- npm run dev        # variables are injected; nothing is written to d
 - **Private repos just work.** Secrets never live in git. The only file you commit is `.envx.json` (server, org, project, service paths — no secrets). envx never reads your code.
 - **Safe by default.** AES-256-GCM encryption, per-environment access (developers can't read main), version history with rollback, audit log, scoped read-only tokens for CI.
 - **GitHub-native.** Sign in with GitHub, `envx login` with one click, and sync variables into **GitHub Actions secrets** (repos or environments, private repos included) — see [docs/GITHUB.md](docs/GITHUB.md).
+- **Straight to where your app runs.** envx updates Vercel, Netlify, Render, Railway, Fly.io, Heroku, Cloudflare Workers, AWS Parameter Store and Google Secret Manager whenever a variable changes — see [docs/HOSTING.md](docs/HOSTING.md).
+- **Works with Claude.** Ask it what is missing in main, or let it create a new secret. It sees names, not values, unless you allow it — see [docs/CLAUDE-CONNECTOR.md](docs/CLAUDE-CONNECTOR.md).
 - **Safe changes.** Turn on approval for main: any member can propose a change, and an admin says yes. Get Slack/Discord/webhook notifications, and roll back any variable.
 - **`${REFERENCES}`** between variables: `DATABASE_URL=postgres://${DB_USER}@${DB_HOST}/app`. Write `$${X}` for a literal `${X}`.
 - **Leak scanner.** `envx scan --history` finds your *real* secret values in the repo and its git history.
@@ -73,7 +75,7 @@ Leave the domain out to try it on your own computer at `http://localhost:8080`. 
 ./envx server                   # data in ./data  (ENVX_DATA_DIR)
 ```
 
-The first account becomes the administrator. Everyone else joins by invite.
+The first account becomes the administrator. Everyone else joins by invite. What comes next (domain, e-mail, GitHub sign-in, roles, invitations), step by step: **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)**.
 
 ## Quick start (your repo)
 
@@ -200,10 +202,11 @@ Each environment has a minimum *read* role and *write* role. Defaults: `dev` rea
 | `ENVX_MASTER_KEY` | auto | base64 32 bytes — generate with `envx keygen` |
 | `ENVX_PUBLIC_URL` | – | public https URL; enables `Secure` cookies and correct invite links |
 | `ENVX_SIGNUP` | `invite` | `invite` (admins invite people) or `open` |
-| `ENVX_GITHUB_CLIENT_ID` / `ENVX_GITHUB_CLIENT_SECRET` | – | enables **Continue with GitHub** (OAuth app; [setup](docs/GITHUB.md)) |
+| `ENVX_GITHUB_CLIENT_ID` / `ENVX_GITHUB_CLIENT_SECRET` | – | enables **Continue with GitHub**; easier to set in the web app under **Server** ([setup](docs/GITHUB.md)) |
 | `ENVX_GITHUB_URL` / `ENVX_GITHUB_API` | github.com | for GitHub Enterprise Server |
 | `ENVX_SETUP_CODE` | – | must be entered to create the first account; set it on public servers |
-| `ENVX_SMTP_URL` / `ENVX_SMTP_FROM` | – | `smtp://user:pass@host:587` or `smtps://…:465`; enables invite e-mails and password reset (also needs `ENVX_PUBLIC_URL`) |
+| `ENVX_SMTP_URL` / `ENVX_SMTP_FROM` | – | `smtp://user:pass@host:587` or `smtps://…:465`; invite e-mails and password reset (also needs `ENVX_PUBLIC_URL`); easier to set in the web app under **Server** |
+| `ENVX_APP_HOSTS` | – | websites, next to claude.ai, that people may connect to envx as an AI app |
 | `ENVX_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` | – | single sign-on; easier to set in the web app under **Server** |
 | `ENVX_BACKUP_DIR` | off (`/data/backups` in Docker) | a checked copy of the database here every `ENVX_BACKUP_HOURS` (24), the last `ENVX_BACKUP_KEEP` (7) are kept |
 | `ENVX_METRICS_TOKEN` | – | turns on `/metrics` for Prometheus |
@@ -222,7 +225,7 @@ make test        # vet + unit/integration tests
 make run         # build and start on :8080
 make release     # cross-compile into ./dist
 ```
-Layout: `internal/server` (API), `internal/github` (GitHub client), `internal/cli`, `internal/vault` (crypto), `internal/db` (SQLite + migrations), `web/` (UI, embedded). See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
+Layout: `internal/server` (API), `internal/github` (GitHub client), `internal/hosting` (Vercel, AWS and the others), `internal/cli`, `internal/vault` (crypto), `internal/db` (SQLite + migrations), `web/` (UI, embedded). See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
 
 ## License
 

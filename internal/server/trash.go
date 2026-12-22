@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -480,13 +481,14 @@ func restorePlace(tx *sql.Tx, projID, id string) error {
 
 // catchUp sends restored variables to GitHub again: shared ones may have changed while this was in the trash.
 func (a *App) catchUp(t *trashItem) {
+	defer a.hosting.wake()
 	defer a.sync.wake()
 	for _, e := range t.envs {
 		sc := &scopeCtx{acc: t.acc, env: e}
 		if t.Kind == "service" {
 			sc.svcID = t.ID
 		}
-		a.save(nil, func(tx *sql.Tx) error { return a.markSync(tx, sc) })
+		a.save(nil, func(tx *sql.Tx) error { return errors.Join(a.markSync(tx, sc), a.markHosting(tx, sc)) })
 	}
 }
 
@@ -514,6 +516,7 @@ var purgeSteps = map[string][]string{
 		`DELETE FROM secret_versions WHERE project_id=?2 AND service_id=?1`,
 		`DELETE FROM tokens WHERE project_id=?2 AND service_id=?1`,
 		`DELETE FROM sync_targets WHERE project_id=?2 AND service_id=?1`,
+		`DELETE FROM hosting_targets WHERE project_id=?2 AND service_id=?1`,
 		`DELETE FROM change_requests WHERE project_id=?2 AND service_id=?1`,
 		`DELETE FROM trusts WHERE project_id=?2 AND service_id=?1`,
 		`DELETE FROM personal_values WHERE project_id=?2 AND service_id=?1`,

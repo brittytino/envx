@@ -25,6 +25,7 @@ type Policy struct {
 	Emergency      bool     `json:"emergency"`        // members may open a locked environment themselves for one hour
 	MaxAccessHours int      `json:"max_access_hours"` // longest temporary access (default 72)
 	RotateDays     int      `json:"rotate_days"`      // values older than this are reported as due
+	AIApps         string   `json:"ai_apps"`          // Claude and other apps: "" = each person decides, "names" = never values, "off" = not at all
 	NoPersonal     bool     `json:"no_personal"`      // developers can't keep their own values for dev
 	HistoryDays    int      `json:"history_days"`     // forget replaced values after this (0 keeps them forever)
 	AuditDays      int      `json:"audit_days"`       // delete audit events after this (0 keeps them forever)
@@ -99,6 +100,12 @@ func enforce(p *Principal, o *Org, role string) error {
 	}
 	if h := pol.SessionHours; h > 0 && p.Tok.Kind == "session" && p.Tok.CreatedAt+int64(h)*3600 < now() {
 		return deny("session_old", "%s asks people to sign in again every %d hours.", o.Name, h)
+	}
+	if p.Tok.Kind == "app" && pol.AIApps == "off" {
+		return deny("ai_off", "%s doesn't allow connected apps like Claude. An admin can change that in the console, under Rules.", o.Name)
+	}
+	if d := pol.CLIDays; d > 0 && p.Tok.Kind == "app" && p.Tok.CreatedAt+int64(d)*86400 < now() {
+		return deny("session_old", "%s asks for a new sign-in every %d days. Disconnect envx in %s and connect it again.", o.Name, d, p.Tok.Name)
 	}
 	if d := pol.CLIDays; d > 0 && p.Tok.Kind == "cli" && p.Tok.CreatedAt+int64(d)*86400 < now() {
 		return deny("session_old", "%s asks for a new terminal sign-in every %d days. Run: envx login", o.Name, d)
@@ -185,6 +192,9 @@ func (a *App) handlePolicyPut(w http.ResponseWriter, r *http.Request, p *Princip
 	}
 	if next.ProjectCreate != "" && next.ProjectCreate != "member" && next.ProjectCreate != "admin" {
 		return errf(400, "project_create must be member or admin")
+	}
+	if next.AIApps != "" && next.AIApps != "names" && next.AIApps != "off" {
+		return errf(400, "ai_apps must be empty, names or off")
 	}
 	// Only an owner can loosen the rules that exist to keep admins honest.
 	if role != "owner" && ((o.Policy.MainApproval && !next.MainApproval) || (o.Policy.StrictApproval && !next.StrictApproval) || (next.AuditDays > 0 && (o.Policy.AuditDays == 0 || next.AuditDays < o.Policy.AuditDays)) || next.readDays() < o.Policy.readDays()) {

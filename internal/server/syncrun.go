@@ -74,6 +74,11 @@ func sorted[V any](m map[string]V) []string {
 	return out
 }
 
+func fromJSON[T any](s string) (v T) {
+	json.Unmarshal([]byte(s), &v)
+	return v
+}
+
 func toJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
@@ -112,13 +117,18 @@ func (a *App) githubClient(token string) *github.Client {
 // targetScope loads what a target reads from. live is false while the project, environment or service is in the
 // trash; ok is false when the target is gone.
 func (a *App) targetScope(id string) (sc *scopeCtx, live, ok bool, err error) {
+	return a.scopeOf("sync_targets", id)
+}
+
+// scopeOf is targetScope for either table of targets.
+func (a *App) scopeOf(table, id string) (sc *scopeCtx, live, ok bool, err error) {
 	o, pr, e := &Org{}, &Project{}, &Env{}
 	sc = &scopeCtx{acc: &Access{Org: o, Proj: pr, Role: "system"}, env: e}
 	err = a.db.QueryRow(`SELECT o.id,o.name,o.slug,p.id,p.org_id,p.name,CASE WHEN p.old_slug<>'' THEN p.old_slug ELSE p.slug END,p.wrapped_dek,
 	    e.id,CASE WHEN e.old_slug<>'' THEN e.old_slug ELSE e.slug END,e.name,e.read_role,e.write_role,e.approval,
 	    t.service_id,COALESCE(CASE WHEN s.old_name<>'' THEN s.old_name ELSE s.name END,''),
 	    p.deleted_at=0 AND e.deleted_at=0 AND (t.service_id='' OR COALESCE(s.deleted_at,1)=0)
-	  FROM sync_targets t JOIN projects p ON p.id=t.project_id JOIN orgs o ON o.id=p.org_id JOIN environments e ON e.id=t.env_id LEFT JOIN services s ON s.id=t.service_id WHERE t.id=?`, id).
+	  FROM `+table+` t JOIN projects p ON p.id=t.project_id JOIN orgs o ON o.id=p.org_id JOIN environments e ON e.id=t.env_id LEFT JOIN services s ON s.id=t.service_id WHERE t.id=?`, id).
 		Scan(&o.ID, &o.Name, &o.Slug, &pr.ID, &pr.OrgID, &pr.Name, &pr.Slug, &pr.Wrapped, &e.ID, &e.Slug, &e.Name, &e.ReadRole, &e.WriteRole, &e.Approval, &sc.svcID, &sc.svcRaw, &live)
 	if err == sql.ErrNoRows {
 		return nil, false, false, nil
@@ -180,28 +190,36 @@ func (a *App) runTarget(ctx context.Context, id string) {
 
 const maxSecretLen = 48 * 1024 // GitHub's limit
 
-// wanted works out what GitHub should have: secret -> value, and which variable each one comes from.
-func (a *App) wanted(t *target, out *outcome) (map[string]string, map[string]string, error) {
-	var items []item
+// wantedItems loads what a target reads, and makes sure that it is complete.
+func (a *App) wantedItems(table, id string) (items []item, err error) {
 	for try := 0; ; try++ {
-		sc, _, ok, err := a.targetScope(t.ID)
+		sc, _, ok, err := a.scopeOf(table, id)
 		if err != nil {
-			return nil, nil, internal(err)
+			return nil, internal(err)
 		} else if !ok {
-			return nil, nil, errPaused
+			return nil, errPaused
 		}
 		if items, err = a.load(sc, true); err == nil {
 			break
 		} else if try > 0 { // once is fine: the project's key may just have been replaced
-			return nil, nil, internal(err)
+			return nil, internal(err)
 		}
 	}
 	// Emptying the trash deletes variables and target together. Looking again afterwards makes sure that the list
-	// isn't short because of that: an empty list would delete everything in GitHub.
-	if _, live, ok, err := a.targetScope(t.ID); err != nil {
-		return nil, nil, internal(err)
+	// isn't short because of that: an empty list would delete everything on the other side.
+	if _, live, ok, err := a.scopeOf(table, id); err != nil {
+		return nil, internal(err)
 	} else if !ok || !live {
-		return nil, nil, errPaused
+		return nil, errPaused
+	}
+	return items, nil
+}
+
+// wanted works out what GitHub should have: secret -> value, and which variable each one comes from.
+func (a *App) wanted(t *target, out *outcome) (map[string]string, map[string]string, error) {
+	items, err := a.wantedItems("sync_targets", t.ID)
+	if err != nil {
+		return nil, nil, err
 	}
 	vals := expandRefs(itemMap(items))
 	want, from := map[string]string{}, map[string]string{}
@@ -328,6 +346,12 @@ func (a *App) syncTarget(ctx context.Context, t *target, out *outcome) error {
 	if err != nil {
 		return internal(err)
 	}
+	tooLong := map[string]bool{}
+	for k, why := range out.skipped {
+		if why == "size" {
+			tooLong[strings.ToUpper(t.Prefix+k)] = true
+		}
+	}
 	var send, fresh, drop []string
 	for _, name := range sorted(want) {
 		if by := taken[name]; by != "" {
@@ -350,6 +374,9 @@ func (a *App) syncTarget(ctx context.Context, t *target, out *outcome) error {
 		if taken[name] != "" { // another target looks after it now
 			delete(t.Synced, name)
 			delete(t.Sent, name)
+			continue
+		}
+		if tooLong[name] { // it can't be sent, so it keeps its old value: better than none
 			continue
 		}
 		drop = append(drop, name)
@@ -397,9 +424,18 @@ func (a *App) syncTarget(ctx context.Context, t *target, out *outcome) error {
 		}
 	}
 	var refused error
+	open := map[string]bool{} // may have got there, although the answer was no success
+	defer func() {
+		for _, name := range fresh { // not there: it stops being envx's own, somebody may make it by hand
+			if t.Sent[name] == "" && !open[name] {
+				delete(t.Synced, name)
+			}
+		}
+	}()
 	for _, name := range send {
 		if err := gh.PutSecret(ctx, st, name, pk, want[name]); err != nil {
 			var e *github.Error
+			open[name] = !errors.As(err, &e) || e.Status >= 500 || e.Status == 408
 			if errors.As(err, &e) && e.Wait == 0 && (e.Status == 400 || e.Status == 409 || e.Status == 422) { // only this one
 				if refused == nil {
 					refused = fmt.Errorf("%s: %w", name, err)

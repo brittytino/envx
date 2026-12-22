@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/brittytino/envx/internal/hosting"
 )
 
 type person struct {
@@ -236,7 +238,19 @@ func (a *App) handleMemberGet(w http.ResponseWriter, r *http.Request, p *Princip
 	if err := a.each(`SELECT p.slug,'' FROM integrations i JOIN projects p ON p.id=i.project_id WHERE p.org_id=? AND p.deleted_at=0 AND i.created_by=? ORDER BY 1`, []any{org.ID, who.Email}, func(s, _ string, _ int) { conns = append(conns, s) }); err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"person": who, "access": access, "tokens": toks, "seen": seen, "browsers": sessions, "terminals": terminals,
+	hosts := []string{}
+	if err := a.each(`SELECT p.slug,h.provider,0 FROM hosting h JOIN projects p ON p.id=h.project_id WHERE p.org_id=? AND p.deleted_at=0 AND h.created_by=? ORDER BY 1`, []any{org.ID, who.Email}, func(s, pv string, _ int) {
+		if x := hosting.Find(pv); x != nil {
+			hosts = append(hosts, s+" ("+x.Name+")")
+		}
+	}); err != nil {
+		return err
+	}
+	apps, err := a.appRows(`g.user_id=?`, who.ID)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]any{"hosting_connections": hosts, "apps": apps, "person": who, "access": access, "tokens": toks, "seen": seen, "browsers": sessions, "terminals": terminals,
 		"pending_changes": pending, "github_connections": conns})
 	return nil
 }

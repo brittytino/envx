@@ -182,7 +182,7 @@ func (a *App) handleInviteCreate(w http.ResponseWriter, r *http.Request, p *Prin
 		a.audit(p, org.ID, "", "member.invite", e, in.Role)
 		row := map[string]any{"email": e, "role": in.Role, "emailed": byMail}
 		if byMail {
-			a.mailInvite(e, org.Name, p.User.Name, tok)
+			a.mailInvite(e, org.Name, orDefault(p.User.Name, p.User.Email), in.Role, tok)
 		} else {
 			row["link"] = a.baseURL(r) + "/#/join/" + tok
 		}

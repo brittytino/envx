@@ -36,6 +36,10 @@ func (c *team) fillSealed() {
 	dek, _ := a.dek(&pr)
 	enc, _ := vault.Seal(dek, []byte("ghp_test"), tokenAAD(pr.ID))
 	c.sql(`INSERT INTO integrations(id,project_id,repo,token_enc,created_by,created_at) VALUES('i',?,'acme/shop',?,'owner@x.io',1)`, pr.ID, enc)
+	htok, _ := vault.Seal(dek, []byte("tok"), hostingAAD("h"))
+	hook, _ := vault.Seal(dek, []byte("https://hooks.example.com/z"), hostingHookAAD("ht"))
+	c.sql(`INSERT INTO hosting(id,project_id,provider,label,config,token_enc,created_by,created_at,token_at) VALUES('h',?,'vercel','web','{}',?,'owner@x.io',1,1)`, pr.ID, htok)
+	c.sql(`INSERT INTO hosting_targets(id,hosting_id,project_id,env_id,service_id,place,prefix,auto,deploy,hook_enc,hook_host,dirty,created_by,created_at) SELECT 'ht','h',?,id,'','{}','',1,1,?,'hooks.example.com',0,'owner@x.io',1 FROM environments WHERE project_id=? AND slug='dev'`, pr.ID, hook, pr.ID)
 	totp, _ := a.v.SealMaster([]byte("JBSWY3DP"), "totp|"+c.id("viewer@x.io"))
 	c.sql(`UPDATE users SET totp_secret=? WHERE email='viewer@x.io'`, totp)
 	if err := a.setSetting("probe", []byte("kept")); err != nil {
@@ -206,6 +210,10 @@ func TestMasterKeyRotationAndRestore(t *testing.T) {
 	c.fillSealed()
 	cfg := appOf(c.tc).cfg
 	o, out := c.operator()
+	if _, err := appOf(c.tc).db.Exec(`INSERT INTO app_grants(id,user_id,client_id,name,host,scopes,refresh_exp,created_at) SELECT 'g1',id,'c','Claude','claude.ai','read',9999999999,1 FROM users LIMIT 1;
+	  INSERT INTO app_tokens(refresh_hash,access_hash,grant_id,access_exp,refresh_exp) VALUES('r','a','g1',9999999999,9999999999)`); err != nil {
+		t.Fatal(err)
+	}
 	file := filepath.Join(t.TempDir(), "b.db")
 	if err := o.run([]string{"backup", file}); err != nil { // while the server runs
 		t.Fatal(err)
@@ -272,6 +280,10 @@ func TestMasterKeyRotationAndRestore(t *testing.T) {
 	a.db.QueryRow(`SELECT COUNT(*) FROM tokens WHERE kind<>'service'`).Scan(&n)
 	if n != 0 {
 		t.Fatal("old sessions came back")
+	}
+	a.db.QueryRow(`SELECT (SELECT COUNT(*) FROM app_grants)+(SELECT COUNT(*) FROM app_tokens)`).Scan(&n)
+	if n != 0 {
+		t.Fatal("connected apps came back")
 	}
 }
 

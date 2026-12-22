@@ -646,6 +646,16 @@ func (o *operator) prepare(path string, x *examined) error {
 	if _, err := tx.Exec(`DELETE FROM tokens WHERE kind<>'service'`); err != nil {
 		return err
 	}
+	for _, t := range []string{"app_tokens", "app_grants"} { // Claude and other apps; older backups have none
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, t).Scan(&n); err != nil {
+			return err
+		} else if n > 0 {
+			if _, err := tx.Exec(`DELETE FROM ` + t); err != nil {
+				return err
+			}
+		}
+	}
 	if x.evidence.schema >= 3 {
 		if _, err := tx.Exec(`DELETE FROM resets`); err != nil {
 			return err

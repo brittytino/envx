@@ -106,7 +106,7 @@ pre,code{font:14px/1.7 var(--mono)}pre{overflow-x:auto}
 .shots img{display:block;width:100%;height:auto;border:1px solid var(--ink)}
 .shots img+img{position:absolute;right:0;bottom:0;width:22%}
 .wide{display:block;width:100%;height:auto;border:1px solid var(--ink);margin-top:clamp(40px,5vw,72px)}
-.many{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(24px,3vw,48px);margin-top:clamp(40px,4vw,64px)}.many li{border-top:1px solid;padding-top:16px}.many h3{font:400 clamp(24px,2vw,30px)/1.1 var(--serif);margin-bottom:8px}
+.many{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(24px,2.4vw,40px);margin-top:clamp(40px,4vw,64px)}.many li{border-top:1px solid;padding-top:16px}.many h3{font:400 clamp(24px,2vw,30px)/1.1 var(--serif);margin-bottom:8px}
 @media(max-width:1100px){.many{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.many{grid-template-columns:minmax(0,1fr)}}
 .sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,72px);margin-top:clamp(40px,5vw,72px)}
 .sides li{border-top:1px solid;padding:16px 0}.sides h3{margin-bottom:18px}
@@ -220,6 +220,8 @@ envx run -- npm start</pre></li>
     <li><h3>Main for an afternoon</h3><p>People ask, say why, and get in for a few hours. Then the door closes by itself.</p></li>
     <li><h3>CI with nothing to steal</h3><p>GitHub Actions and GitLab prove who they are. There is no token to store, leak or renew.</p></li>
     <li><h3>Ready for the auditor</h3><p>Access reviews, a log that shows tampering, a live stream to your log system, and one ZIP of evidence.</p></li>
+    <li><h3>Straight to your host</h3><p>Change a variable once. Vercel, Netlify, Render, Railway, Fly.io, Heroku, Cloudflare, AWS or Google Cloud has it moments later.</p></li>
+    <li><h3>Claude can help</h3><p>Ask what is missing in main, or have it make a new secret. It sees names, not values, unless you allow it.</p></li>
     <li><h3>Undo for everything</h3><p>A 30-day trash, every old version, and any environment put back to how it was last Tuesday.</p></li>
     <li><h3>Easy to look after</h3><p>Checked daily backups, key rotation and Prometheus metrics. Still one small program.</p></li>
   </ul>
@@ -250,6 +252,7 @@ envx run -- npm run dev</pre><div class="row"><p>The scan finds the .env files y
     <details><summary class="serif">What is the catch?</summary><p>There isn’t one. There is no paid version and no locked feature.</p></details>
     <details><summary class="serif">Will you host it for me?</summary><p>No. You run your own copy, on AWS or any server with Docker. One command sets it up, and the same command updates it.</p></details>
     <details><summary class="serif">What if the envx server is down?</summary><p>Apps that are already running keep their values. Starting one with <code>envx run</code> needs the server. For a local copy, <code>envx pull</code> writes a .env file.</p></details>
+    <details><summary class="serif">Do I need a paid mail service?</summary><p>No. Invitations go through any mail account you have: Gmail with an app password, Brevo or Resend are free for a normal team. Without one, you copy the links yourself.</p></details>
     <details><summary class="serif">Can we leave later?</summary><p>Yes. <code>envx pull</code> gives you ordinary .env files at any time.</p></details>
     <details><summary class="serif">Does it work outside JavaScript?</summary><p>Yes. If it reads environment variables, <code>envx run</code> can start it.</p></details>
     <details><summary class="serif">Something is missing or broken</summary><p><a href="https://github.com/brittytino/envx/issues">Open an issue on GitHub.</a></p></details>
@@ -257,7 +260,7 @@ envx run -- npm run dev</pre><div class="row"><p>The scan finds the .env files y
 </section>
 </main>
 <footer class="red foot">
-  <nav aria-label="Footer"><a href="https://github.com/brittytino/envx#readme">Docs</a><a href="https://github.com/brittytino/envx/blob/main/docs/ADMIN.md">For admins</a><a href="https://github.com/brittytino/envx/blob/main/docs/DEPLOY-AWS.md">AWS guide</a><a href="https://github.com/brittytino/envx/blob/main/docs/GITHUB.md">GitHub guide</a><a href="https://github.com/brittytino/envx/releases">Downloads</a><a href="https://github.com/brittytino/envx/blob/main/LICENSE">MIT license</a><a href="#top">Back to the top</a></nav>
+  <nav aria-label="Footer"><a href="https://github.com/brittytino/envx/blob/main/docs/GETTING-STARTED.md">Getting started</a><a href="https://github.com/brittytino/envx#readme">Docs</a><a href="https://github.com/brittytino/envx/blob/main/docs/ADMIN.md">For admins</a><a href="https://github.com/brittytino/envx/blob/main/docs/DEPLOY-AWS.md">AWS guide</a><a href="https://github.com/brittytino/envx/blob/main/docs/GITHUB.md">GitHub guide</a><a href="https://github.com/brittytino/envx/releases">Downloads</a><a href="https://github.com/brittytino/envx/blob/main/LICENSE">MIT license</a><a href="#top">Back to the top</a></nav>
   <p class="clip" aria-hidden="true"><span><span class="w">One</span> <span class="w">.<em>en</em>v</span> <span class="w">for</span> <span class="w">everyone</span></span></p>
 </footer>
 

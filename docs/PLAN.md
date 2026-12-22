@@ -135,8 +135,11 @@ Server, SQLite, encryption, auth, orgs/roles/invites, projects/services/environm
 - ✅ Server administration, checked backups, restore, key rotation, metrics, readiness
 - SAML, SCIM, custom roles
 
-**Phase 5 — Reach**
-- Integrations: Vercel/Netlify/Fly/Railway/Cloudflare push-sync, Docker/Compose helper, Kubernetes External-Secrets provider
+**Phase 5 — Reach (v0.4)**
+- ✅ Automatic sync to Vercel, Netlify, Render, Railway, Fly.io, Heroku, Cloudflare Workers, AWS Parameter Store, Google Secret Manager
+- ✅ Claude connector (MCP) with sign-in, scopes and an organization rule
+- ✅ E-mail and GitHub sign-in set up in the web app, with a guide after the first start
+- Docker/Compose helper, Kubernetes External-Secrets provider
 - Optional end-to-end-encrypted "vault mode"
 
 ## 8. Decisions made

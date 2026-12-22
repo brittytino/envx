@@ -328,7 +328,7 @@ func (a *App) leaveOwn(p *Principal, sc *scopeCtx, ch *change, mode string, file
 	if mode != "" && mode != "skip" && mode != "write" {
 		return errf(400, `personal must be "skip" or "write"`)
 	}
-	if p.User == nil || mode == "write" || len(ch.Set) == 0 {
+	if p.User == nil || mode == "write" || len(ch.Set) == 0 || p.blind(sc.acc.Org) { // a blind app never saw them
 		return nil
 	}
 	if mode == "" && p.Tok.Kind == "session" && !file {

@@ -326,6 +326,7 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request, p *Principa
 	a.db.Exec(`UPDATE users SET pw_hash=? WHERE id=?`, hashPassword(in.New), p.User.ID)
 	// sign out everywhere else
 	a.db.Exec(`DELETE FROM tokens WHERE user_id=? AND id<>?`, p.User.ID, p.Tok.ID)
+	a.db.Exec(`DELETE FROM app_grants WHERE user_id=?`, p.User.ID)
 	a.db.Exec(`DELETE FROM resets WHERE user_id=?`, p.User.ID)
 	a.auditUser(p, p.User, "user.password.change", p.User.Email, "")
 	writeJSON(w, 200, map[string]bool{"ok": true})

@@ -55,6 +55,8 @@ Other parameters: `AllowedCidr` (limit to an office or VPN range; HTTPS certific
 
 ## Optional settings (GitHub login, e-mail)
 
+**You don't need this section for most setups:** e-mail and GitHub sign-in can be set in the web app, under **Server**. [Step by step](GETTING-STARTED.md#4-e-mail). Use it if you would rather keep them in Secrets Manager.
+
 Put them in the secret from the `ExtraSettingsSecretArn` output. In the console: Secrets Manager → that secret → *Edit* → *Plaintext*:
 
 ```json
@@ -75,7 +77,7 @@ Special characters in the SMTP password must be URL-encoded (`+` → `%2B`, `/` 
 | On the server | |
 |---|---|
 | `sudo envx-update` | Re-read settings, pull the latest image, restart. Data is untouched; a few seconds of downtime. |
-| `sudo envx-update ghcr.io/brittytino/envx:v0.3.1` | Same, with a specific version |
+| `sudo envx-update ghcr.io/brittytino/envx:v0.4.0` | Same, with a specific version |
 | `sudo envx-admin status` | Is everything all right |
 | `sudo envx-admin reset-password a@b.com` | Rescue a locked-out user (also turns off their 2FA) |
 | `sudo docker logs envx` · `sudo docker logs caddy` | Logs |

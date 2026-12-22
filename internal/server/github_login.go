@@ -21,14 +21,6 @@ const noPassword = "!"
 
 const oauthCookie = "envx_oauth"
 
-func (a *App) githubEnabled() bool {
-	return a.cfg.GitHubClientID != "" && a.cfg.GitHubClientSecret != ""
-}
-
-func (a *App) oauth() github.OAuth {
-	return github.OAuth{URL: a.cfg.GitHubURL, API: a.cfg.GitHubAPI, ClientID: a.cfg.GitHubClientID, ClientSecret: a.cfg.GitHubClientSecret}
-}
-
 func (a *App) baseURL(r *http.Request) string {
 	if a.cfg.PublicURL != "" {
 		return a.cfg.PublicURL

@@ -450,6 +450,80 @@ INSERT INTO reads(env_id,service_id,subject,first_at,last_at,n)
   WHERE a.action IN ('secrets.pull','secrets.view') AND (s.id IS NOT NULL OR a.target LIKE '%/shared')
   GROUP BY 1,2,3;
 UPDATE members SET last_active=COALESCE((SELECT MAX(a.at) FROM audit a WHERE a.org_id=members.org_id AND a.actor_id=members.user_id),0);
+`, `
+-- apps like Claude that people connect to their account (OAuth), and what each connection may do
+CREATE TABLE app_clients(
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  redirects TEXT NOT NULL,                                          -- JSON list
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE app_grants(
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  host TEXT NOT NULL,                                               -- where the app lives; empty for a program on the person's computer
+  scopes TEXT NOT NULL,                                             -- read | write | values, separated by spaces
+  method TEXT NOT NULL DEFAULT '',                                  -- how the person was signed in when they allowed it
+  mfa INTEGER NOT NULL DEFAULT 0,
+  refresh_exp INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_used INTEGER NOT NULL DEFAULT 0,
+  last_ip TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_app_grants_user ON app_grants(user_id);
+-- every pair of tokens a connection got. Replaced ones stay, to notice when one is used again
+CREATE TABLE app_tokens(
+  refresh_hash TEXT PRIMARY KEY,
+  access_hash TEXT NOT NULL UNIQUE,
+  grant_id TEXT NOT NULL REFERENCES app_grants(id) ON DELETE CASCADE,
+  access_exp INTEGER NOT NULL,
+  refresh_exp INTEGER NOT NULL,
+  replaced_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_app_tokens_grant ON app_tokens(grant_id);
+
+-- accounts at hosting providers, and which variables are copied to which place there
+CREATE TABLE hosting(
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,                                           -- vercel, netlify, ...
+  label TEXT NOT NULL,                                              -- what it is called there
+  config TEXT NOT NULL DEFAULT '{}',                                -- JSON: project id, region, ... nothing secret
+  token_enc BLOB NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  token_at INTEGER NOT NULL
+);
+CREATE INDEX idx_hosting_project ON hosting(project_id);
+CREATE TABLE hosting_targets(
+  id TEXT PRIMARY KEY,
+  hosting_id TEXT NOT NULL REFERENCES hosting(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  env_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+  service_id TEXT NOT NULL DEFAULT '',
+  place TEXT NOT NULL DEFAULT '',                                   -- production, preview, ... if the provider has such a thing
+  prefix TEXT NOT NULL DEFAULT '',
+  auto INTEGER NOT NULL DEFAULT 1,
+  deploy INTEGER NOT NULL DEFAULT 0,                                -- 1 = ask the provider to deploy again after a change
+  hook_enc BLOB NOT NULL DEFAULT x'',                               -- an address that starts a deployment
+  hook_host TEXT NOT NULL DEFAULT '',
+  deploy_due INTEGER NOT NULL DEFAULT 0,                            -- 1 = values were sent, the deployment still has to be started
+  deployed_at INTEGER NOT NULL DEFAULT 0,
+  synced_keys TEXT NOT NULL DEFAULT '[]',
+  sent TEXT NOT NULL DEFAULT '{}',
+  skipped TEXT NOT NULL DEFAULT '{}',
+  dirty INTEGER NOT NULL DEFAULT 0,                                 -- as in sync_targets
+  removing INTEGER NOT NULL DEFAULT 0,
+  retry_at INTEGER NOT NULL DEFAULT 0,
+  fails INTEGER NOT NULL DEFAULT 0,
+  last_status TEXT NOT NULL DEFAULT '',
+  last_sync_at INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX idx_hosting_targets ON hosting_targets(project_id, env_id);
 `}
 
 // Open opens (creating if needed) the database under dataDir.

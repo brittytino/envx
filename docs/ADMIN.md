@@ -1,5 +1,7 @@
 # Running envx for an organization
 
+New server? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
+
 Everything here is in the **Console** of your organization in the web app. Admins and owners see it. All of it is free.
 
 ## The first hour
@@ -46,6 +48,7 @@ Console → People → the person → **Remove**. They are signed out everywhere
 | Tokens must expire | The longest a new token may last |
 | Remind about old values | Shows up in *Values to replace* |
 | Forget replaced values | Deletes old versions after a while. Only an owner can shorten it |
+| Claude and other AI apps | Each person decides, names only, or not at all. [More](CLAUDE-CONNECTOR.md) |
 | Keep changes / keep reads | How long the activity log goes back |
 
 ## Records
@@ -55,6 +58,10 @@ Console → People → the person → **Remove**. They are signed out everywhere
 - **Log stream:** sends every event to Splunk, Datadog, Elastic or your own address. If the other side is down, envx waits and sends the rest later.
 - **Access reviews:** go through everybody's access, keep or remove each, and finish. Nobody can approve their own access if there is another admin.
 - **Evidence:** one ZIP with people, access, tokens, approvals, rules, reviews and the log for a period, for SOC 2 or ISO 27001 work. envx itself is **not certified** for either.
+
+## Hosting providers
+
+Project → Settings → *Hosting providers* sends variables to Vercel, AWS and seven others after every change. *Console → Integrations* lists all of them, their state, and whose token each one uses. [More](HOSTING.md)
 
 ## Mistakes
 
@@ -110,6 +117,8 @@ An identity token works once. A job that calls envx several times starts with `e
 Not supported: SAML and SCIM. People who leave at the provider can't sign in through it any more, but remove them in envx as well: a terminal or browser that is already signed in stays so until your *Sign in again* rule ends it.
 
 ## Looking after the server
+
+E-mail, GitHub sign-in and single sign-on are set up in the web app under **Server**. What is set in the server's environment variables wins, and is shown there but can't be changed.
 
 The first account is the server's administrator, and can add others under **Server → Accounts**. They manage accounts, settings and backups. They never see an organization's variables unless they are a member of it.
 

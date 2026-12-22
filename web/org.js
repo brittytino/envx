@@ -5,7 +5,7 @@
 async function pageOrg(org) {
   const me = orgOf(org);
   if (!me.slug) return mount(layout(null, h('div', { class: 'blank' }, h('h1', null, 'Not found'), h('p', null, 'You are not in this organization, or it was deleted.'))));
-  const [{ projects }, info] = await Promise.all([api('GET', `/orgs/${enc(org)}/projects`), api('GET', `/orgs/${enc(org)}`)]);
+  const [{ projects }, info, guide] = await Promise.all([api('GET', `/orgs/${enc(org)}/projects`), api('GET', `/orgs/${enc(org)}`), S.me.server_admin ? api('GET', '/admin/guide').catch(() => null) : null]);
   const can = info.can_create_projects;
   const head = h('div', { class: 'row head' }, h('h1', { class: 'grow' }, me.name, me.personal ? [' ', pill('personal', 'gray')] : null),
     can ? btn('New project', () => newProjectModal(org), 'primary', 'plus') : null);
@@ -24,7 +24,7 @@ async function pageOrg(org) {
         h('p', null, 'A project is usually one git repo. Create one here, or let your terminal find the .env files you already have:'),
         h('pre', null, 'envx login\ncd your-repo\nenvx init --create --scan   # imports every .env it finds'))]
       : [h('div', { class: 'blank' }, h('h2', null, 'Nothing here for you yet'), h('p', null, 'An admin has to add you to a project first.'))];
-  mount(layout(org, head, orgHead(org, ''), ...body));
+  mount(layout(org, head, orgHead(org, ''), ...(guide && guide.left && !guide.hidden ? [guideNote(guide)] : []), ...body));
 }
 
 function newProjectModal(org) {

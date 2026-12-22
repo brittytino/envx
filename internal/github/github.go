@@ -274,6 +274,37 @@ func (o OAuth) AuthorizeURL(state, redirect string) string {
 	return strings.TrimRight(base, "/") + "/login/oauth/authorize?" + v.Encode()
 }
 
+// Check finds out whether GitHub knows this client ID and secret. It offers a code that can't exist: GitHub complains
+// about the code only after it has accepted the rest.
+func (o OAuth) Check(redirect string) error {
+	base := strings.TrimRight(o.URL, "/")
+	if base == "" {
+		base = DefaultURL
+	}
+	form := url.Values{"client_id": {o.ClientID}, "client_secret": {o.ClientSecret}, "code": {"envx-check"}, "redirect_uri": {redirect}}
+	req, _ := http.NewRequest("POST", base+"/login/oauth/access_token", strings.NewReader(form.Encode()))
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return fmt.Errorf("cannot reach GitHub: %v", err)
+	}
+	defer resp.Body.Close()
+	var out struct{ Error string }
+	json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&out)
+	switch {
+	case out.Error == "bad_verification_code":
+		return nil
+	case resp.StatusCode == 404:
+		return errors.New("GitHub doesn't know this client ID")
+	case out.Error == "incorrect_client_credentials":
+		return errors.New("GitHub says the client secret doesn't belong to this client ID")
+	case out.Error == "redirect_uri_mismatch":
+		return errors.New("the callback address of the app on GitHub is not " + redirect)
+	}
+	return fmt.Errorf("GitHub gave an unexpected answer (%d %s). Try again in a moment", resp.StatusCode, out.Error)
+}
+
 // Exchange trades the callback code for an access token.
 func (o OAuth) Exchange(code, redirect string) (string, error) {
 	base := o.URL

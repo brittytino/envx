@@ -294,9 +294,10 @@ func (a *App) checkup(org *Org, people []*person, toks []*tokenRow, projects []*
 		}
 		return
 	}())
-	add("delivery", "medium", "GitHub syncs and webhooks work", "A GitHub sync or webhook is failing", "The other side may have old values. Open Integrations to see the error.",
+	add("delivery", "medium", "Everything envx sends elsewhere arrives", "A sync to GitHub or a hosting provider, or a webhook, is failing", "The other side may have old values. Open Integrations to see the error.",
 		append(collect(`SELECT p.slug||': GitHub',e.slug FROM sync_targets t JOIN projects p ON p.id=t.project_id JOIN environments e ON e.id=t.env_id WHERE p.org_id=? AND p.deleted_at=0 AND e.deleted_at=0 AND t.last_status LIKE 'error%'`, org.ID),
-			append(collect(`SELECT p.slug||': webhook',w.host FROM webhooks w JOIN projects p ON p.id=w.project_id WHERE p.org_id=? AND p.deleted_at=0 AND w.last_status LIKE 'error%'`, org.ID),
+			append(append(collect(`SELECT p.slug||': '||h.label,e.slug FROM hosting_targets t JOIN hosting h ON h.id=t.hosting_id JOIN projects p ON p.id=t.project_id JOIN environments e ON e.id=t.env_id WHERE p.org_id=? AND p.deleted_at=0 AND e.deleted_at=0 AND t.last_status LIKE 'error%'`, org.ID),
+				collect(`SELECT p.slug||': webhook',w.host FROM webhooks w JOIN projects p ON p.id=w.project_id WHERE p.org_id=? AND p.deleted_at=0 AND w.last_status LIKE 'error%'`, org.ID)...),
 				collect(`SELECT 'Organization webhook:',host FROM org_hooks WHERE org_id=? AND last_status LIKE 'error%'`, org.ID)...)...))
 	sort.SliceStable(out, func(i, j int) bool { return weight(out[i]) > weight(out[j]) })
 	return out, err

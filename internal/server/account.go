@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/smtp"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -32,6 +33,7 @@ func (a *App) janitor() {
 		a.sweepCI()
 		a.db.Exec(`DELETE FROM invites WHERE expires_at<?`, now())
 		a.db.Exec(`DELETE FROM resets WHERE expires_at<?`, now())
+		a.sweepApps()
 		a.emptyTrash()
 		a.remind()
 		select {
@@ -303,24 +305,20 @@ func (a *App) setPassword(uid, pw string) error {
 		return err
 	}
 	a.db.Exec(`DELETE FROM resets WHERE user_id=?`, uid)
+	a.db.Exec(`DELETE FROM app_grants WHERE user_id=?`, uid)
 	_, err := a.db.Exec(`DELETE FROM tokens WHERE user_id=?`, uid)
 	return err
 }
 
 // ---------- e-mail ----------
 
-// Links in e-mails must come from configuration, never from the request's Host header.
-func (a *App) emailEnabled() bool {
-	return a.cfg.SMTPURL != "" && a.cfg.SMTPFrom != "" && a.cfg.PublicURL != ""
-}
-
-func (a *App) mailInvite(to, org, from, tok string) bool {
+func (a *App) mailInvite(to, org, from, role, tok string) bool {
 	if !a.emailEnabled() {
 		return false
 	}
 	go func() {
-		if err := a.sendMail(to, "Join "+org+" on envx", from+" invited you to "+org+" on envx.\n\nAccept the invitation (valid for 7 days):\n"+
-			a.cfg.PublicURL+"/#/join/"+tok+"\n"); err != nil {
+		if err := a.sendMail(to, "Join "+org+" on envx", fmt.Sprintf("%s invited you to %s on envx, as %s. envx keeps the team's environment variables in one place, so nobody has to send .env files around.\n\nAccept the invitation (valid for 7 days):\n%s/#/join/%s\n\nThe link is only for %s. If you didn't expect it, ignore this mail.\n",
+			from, org, map[string]string{"guest": "a guest", "viewer": "a viewer", "member": "a member", "admin": "an admin", "owner": "an owner"}[role], a.cfg.PublicURL, tok, to)); err != nil {
 			log.Printf("mail: %v", err)
 		}
 	}()
@@ -330,43 +328,66 @@ func (a *App) mailInvite(to, org, from, tok string) bool {
 func (a *App) mailFailed(err error) { log.Printf("mail: %v", err) }
 
 func (a *App) sendMail(to, subject, body string) error {
-	u, err := url.Parse(a.cfg.SMTPURL)
-	if err != nil || u.Hostname() == "" {
-		return errors.New("ENVX_SMTP_URL is not a valid smtp:// or smtps:// URL") // don't log the URL: it holds the password
+	c, _, err := a.mailSettings()
+	if err != nil {
+		return err
 	}
-	host, port := u.Hostname(), u.Port()
-	implicit := u.Scheme == "smtps"
-	if port == "" {
-		port = "587"
-		if implicit {
-			port = "465"
-		}
+	if c == nil || c.From == "" {
+		return errors.New("no mail server is set up")
 	}
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), 10*time.Second)
+	return c.send(to, subject, body)
+}
+
+// loginAuth is what Microsoft's mail servers want instead of PLAIN.
+type loginAuth struct{ user, pw, host string }
+
+func (l *loginAuth) Start(s *smtp.ServerInfo) (string, []byte, error) {
+	if !s.TLS || s.Name != l.host {
+		return "", nil, errors.New("the mail server doesn't offer encryption, so envx won't send it the password")
+	}
+	return "LOGIN", nil, nil
+}
+
+func (l *loginAuth) Next(q []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	if strings.HasPrefix(strings.ToLower(string(q)), "pass") {
+		return []byte(l.pw), nil
+	}
+	return []byte(l.user), nil
+}
+
+func (m *mailConf) send(to, subject, body string) error {
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(m.Host, strconv.Itoa(m.Port)), 10*time.Second)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(30 * time.Second))
-	if implicit {
-		conn = tls.Client(conn, &tls.Config{ServerName: host})
+	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	if m.Implicit {
+		conn = tls.Client(conn, &tls.Config{ServerName: m.Host})
 	}
-	c, err := smtp.NewClient(conn, host)
+	c, err := smtp.NewClient(conn, m.Host)
 	if err != nil {
 		return err
 	}
-	if ok, _ := c.Extension("STARTTLS"); ok && !implicit {
-		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+	if ok, _ := c.Extension("STARTTLS"); ok && !m.Implicit {
+		if err := c.StartTLS(&tls.Config{ServerName: m.Host}); err != nil {
 			return err
 		}
 	}
-	if u.User != nil {
-		pw, _ := u.User.Password()
-		if err := c.Auth(smtp.PlainAuth("", u.User.Username(), pw, host)); err != nil { // refuses to run without TLS
+	if m.User != "" {
+		_, offers := c.Extension("AUTH")
+		var auth smtp.Auth = smtp.PlainAuth("", m.User, m.Password, m.Host) // refuses to run without TLS
+		if strings.Contains(offers, "LOGIN") && !strings.Contains(offers, "PLAIN") {
+			auth = &loginAuth{m.User, m.Password, m.Host}
+		}
+		if err := c.Auth(auth); err != nil {
 			return err
 		}
 	}
-	if err := c.Mail(a.cfg.SMTPFrom); err != nil {
+	if err := c.Mail(m.From); err != nil {
 		return err
 	}
 	if err := c.Rcpt(to); err != nil {
@@ -376,11 +397,13 @@ func (a *App) sendMail(to, subject, body string) error {
 	if err != nil {
 		return err
 	}
+	_, domain, _ := strings.Cut(m.From, "@")
 	subject = strings.NewReplacer("\r", " ", "\n", " ").Replace(subject)
-	fmt.Fprintf(wc, "From: envx <%s>\r\nTo: <%s>\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s",
-		a.cfg.SMTPFrom, to, mime.QEncoding.Encode("utf-8", subject), time.Now().Format(time.RFC1123Z), strings.ReplaceAll(body, "\n", "\r\n"))
+	fmt.Fprintf(wc, "From: envx <%s>\r\nTo: <%s>\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s",
+		m.From, to, mime.QEncoding.Encode("utf-8", subject), time.Now().Format(time.RFC1123Z), newID(), domain, strings.ReplaceAll(body, "\n", "\r\n"))
 	if err := wc.Close(); err != nil {
 		return err
 	}
-	return c.Quit()
+	c.Quit() // the message is accepted: what comes after can't change that
+	return nil
 }

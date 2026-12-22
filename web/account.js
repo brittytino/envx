@@ -131,6 +131,7 @@ async function pageAccount() {
     section(ids.has_password ? 'Password' : 'Set a password', ids.has_password ? null : 'You sign in with another account. A password is a second way in.', null, h('form', { class: 'narrowform', onsubmit: async (e) => { e.preventDefault(); try { await api('POST', '/me/password', { current: cur.value, new: nw.value }); toast('Saved. Your other devices are signed out.'); again(); } catch (x) { fail(x); } } },
       h('input', { type: 'email', autocomplete: 'username', value: S.me.user.email, hidden: true }), ids.has_password ? field('Current password', cur) : null, field('New password', nw), h('button', { type: 'submit' }, 'Save password'))),
     section('Signed-in devices', null, null, devices),
+    claudeSection(),
     section('Terminal', 'Install the envx command, run this, and approve it in your browser.', null, command(`envx login --server ${location.origin}`), h('p', { class: 'small' }, linkTo('/cli', 'Type a code by hand')))));
   drawDevices().catch(fail);
 }

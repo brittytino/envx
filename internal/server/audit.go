@@ -49,6 +49,9 @@ func newEvent(p *Principal, orgID, projID, action, target, detail string) *event
 	if r := []rune(detail); len(r) > 600 {
 		detail = string(r[:600]) + "…"
 	}
+	if p.Tok != nil && p.Tok.Kind == "app" {
+		detail = strings.TrimSpace(detail + " (through " + p.Tok.Name + ")")
+	}
 	return &event{OrgID: orgID, ProjectID: projID, Actor: p.Actor(), ActorID: p.ActorID(), Action: action, Target: target, Detail: detail, IP: p.IP, At: now(), Reads: readActions[action]}
 }
 
