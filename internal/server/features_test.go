@@ -104,6 +104,8 @@ func TestApprovals(t *testing.T) {
 func Test2FA(t *testing.T) {
 	c := newTest(t)
 	a := c.signup("a@x.io", "")
+	c.expect(403, a, "POST", "/api/me/2fa/setup", nil) // a terminal token must not be able to lock its owner out
+	asBrowser(c, a)
 	raw, _ := b32.StdEncoding.WithPadding(b32.NoPadding).DecodeString(c.expect(200, a, "POST", "/api/me/2fa/setup", nil)["secret"].(string))
 	login := func(want int, otp string) map[string]any {
 		return c.expect(want, "", "POST", "/api/auth/login", map[string]any{"email": "a@x.io", "password": "correct-horse-battery", "client": "cli", "otp": otp})
@@ -263,7 +265,9 @@ func TestMembersCanProposeWhereTheyCannotWrite(t *testing.T) {
 	c.expect(200, a, "PUT", b+"/secrets", map[string]any{"env": "main", "set": map[string]string{"OLD": "admins-only"}})
 	put := map[string]any{"env": "main", "set": map[string]string{"NEW": "from-dev"}}
 
-	c.expect(403, dev, "PUT", b+"/secrets", put) // approval off: main stays closed
+	c.expect(403, dev, "PUT", b+"/secrets", put)                                // approval off: main stays closed
+	c.expect(400, a, "PATCH", b+"/envs/main", map[string]any{"approval": true}) // nobody else could approve
+	join("b@x.io", "admin")
 	c.expect(200, a, "PATCH", b+"/envs/main", map[string]any{"approval": true})
 	c.expect(403, viewer, "PUT", b+"/secrets", put)
 	id := c.expect(202, dev, "PUT", b+"/secrets", put)["id"].(string)
@@ -290,4 +294,10 @@ func TestMembersCanProposeWhereTheyCannotWrite(t *testing.T) {
 	if m := c.expect(200, a, "GET", b+"/secrets/export?env=main&format=json", nil); m["NEW"] != "from-dev" || m["OLD"] != "admins-only" {
 		t.Fatal(m)
 	}
+}
+
+// asBrowser turns a test's terminal token into a web session.
+func asBrowser(c *tc, tok string) string {
+	appOf(c).db.Exec(`UPDATE tokens SET kind='session' WHERE hash=?`, hashToken(tok))
+	return tok
 }

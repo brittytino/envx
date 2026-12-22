@@ -8,10 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -22,7 +24,11 @@ import (
 type hookConfig struct {
 	URL    string `json:"url"`
 	Secret string `json:"secret"`
+	Header string `json:"header,omitempty"` // an extra header, e.g. Authorization for a log collector
+	Value  string `json:"value,omitempty"`
 }
+
+var headerRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 
 var blockedNets = []netip.Prefix{
 	netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("192.0.0.0/24"),
@@ -80,44 +86,56 @@ func (a *App) sendHook(pr *Project, id string, event map[string]any) string {
 		}
 		var c hookConfig
 		json.Unmarshal(pt, &c)
-		u, err := url.Parse(c.URL)
-		if err != nil {
-			return "error: invalid URL"
-		}
-		var body any = event
-		switch host := u.Hostname(); {
-		case host == "hooks.slack.com":
-			esc := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-			body = map[string]any{"text": esc.Replace(event["text"].(string))}
-		case host == "discord.com" || host == "discordapp.com":
-			t := event["text"].(string)
-			if len(t) > 1900 {
-				t = t[:1900] + "…"
-			}
-			body = map[string]any{"content": t, "allowed_mentions": map[string]any{"parse": []string{}}}
-		}
-		b, _ := json.Marshal(body)
-		req, err := http.NewRequest("POST", c.URL, bytes.NewReader(b))
-		if err != nil {
-			return "error: invalid URL"
-		}
-		mac := hmac.New(sha256.New, []byte(c.Secret))
-		mac.Write(b)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", "envx")
-		req.Header.Set("X-Envx-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
-		resp, err := a.hookClient().Do(req)
-		if err != nil { // the error text can contain the URL, which is itself a secret
-			return "error: could not deliver (unreachable or not a public address)"
-		}
-		resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			return fmt.Sprintf("error: HTTP %d", resp.StatusCode)
-		}
-		return "ok"
+		return a.deliver(c, event)
 	}()
 	a.db.Exec(`UPDATE webhooks SET last_status=?,last_at=? WHERE id=?`, status, now(), id)
 	return status
+}
+
+// deliver posts one event, in the shape Slack and Discord expect when the address is theirs.
+func (a *App) deliver(c hookConfig, event map[string]any) string {
+	u, err := url.Parse(c.URL)
+	if err != nil {
+		return "error: invalid URL"
+	}
+	var body any = event
+	text, _ := event["text"].(string)
+	switch host := u.Hostname(); {
+	case host == "hooks.slack.com":
+		body = map[string]any{"text": strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)}
+	case host == "discord.com" || host == "discordapp.com":
+		if t := []rune(text); len(t) > 1900 {
+			text = string(t[:1900]) + "…"
+		}
+		body = map[string]any{"content": text, "allowed_mentions": map[string]any{"parse": []string{}}}
+	}
+	b, _ := json.Marshal(body)
+	return a.post(c, b, "application/json")
+}
+
+func (a *App) post(c hookConfig, b []byte, contentType string) string {
+	req, err := http.NewRequestWithContext(a.ctx, "POST", c.URL, bytes.NewReader(b))
+	if err != nil {
+		return "error: invalid URL"
+	}
+	mac := hmac.New(sha256.New, []byte(c.Secret))
+	mac.Write(b)
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set("User-Agent", "envx")
+	if c.Header != "" {
+		req.Header.Set(c.Header, c.Value)
+	}
+	req.Header.Set("X-Envx-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	resp, err := a.hookClient().Do(req)
+	if err != nil { // the error text can contain the URL, which is itself a secret
+		return "error: could not deliver (unreachable or not a public address)"
+	}
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		return fmt.Sprintf("error: HTTP %d", resp.StatusCode)
+	}
+	return "ok"
 }
 
 // notify tells every webhook of the project about an event. Names only, never values.
@@ -162,17 +180,17 @@ func (a *App) handleWebhookList(w http.ResponseWriter, r *http.Request, p *Princ
 	if err != nil {
 		return err
 	}
-	rows, err := a.db.Query(`SELECT id,host,last_status,last_at FROM webhooks WHERE project_id=? ORDER BY created_at`, acc.Proj.ID)
+	rows, err := a.db.Query(`SELECT id,host,created_by,last_status,last_at FROM webhooks WHERE project_id=? ORDER BY created_at`, acc.Proj.ID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
-		var id, host, st string
+		var id, host, by, st string
 		var at int64
-		rows.Scan(&id, &host, &st, &at)
-		out = append(out, map[string]any{"id": id, "host": host, "last_status": st, "last_at": at})
+		rows.Scan(&id, &host, &by, &st, &at)
+		out = append(out, map[string]any{"id": id, "host": host, "created_by": by, "last_status": st, "last_at": at})
 	}
 	writeJSON(w, 200, map[string]any{"webhooks": out})
 	return nil
@@ -189,21 +207,21 @@ func (a *App) handleWebhookCreate(w http.ResponseWriter, r *http.Request, p *Pri
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	u, err := url.Parse(strings.TrimSpace(in.URL))
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && !(a.cfg.AllowPrivateWebhooks && u.Scheme == "http")) {
-		return errf(400, "enter a valid https:// webhook URL")
+	u, err := a.hookURL(in.URL)
+	if err != nil {
+		return err
 	}
 	dek, err := a.dek(acc.Proj)
 	if err != nil {
 		return err
 	}
 	id, secret := newID(), randToken(24)
-	b, _ := json.Marshal(hookConfig{u.String(), secret})
+	b, _ := json.Marshal(hookConfig{URL: u.String(), Secret: secret})
 	enc, err := vault.Seal(dek, b, hookAAD(id))
 	if err != nil {
 		return err
 	}
-	if _, err := a.db.Exec(`INSERT INTO webhooks(id,project_id,host,config_enc,created_at) VALUES(?,?,?,?,?)`, id, acc.Proj.ID, u.Hostname(), enc, now()); err != nil {
+	if _, err := a.db.Exec(`INSERT INTO webhooks(id,project_id,host,config_enc,created_by,created_at) VALUES(?,?,?,?,?,?)`, id, acc.Proj.ID, u.Hostname(), enc, p.User.Email, now()); err != nil {
 		return err
 	}
 	a.audit(p, acc.Org.ID, acc.Proj.ID, "webhook.create", u.Hostname(), "")

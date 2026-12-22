@@ -204,8 +204,13 @@ func newNoRedirect() *http.Client {
 // githubLogin drives start → callback and returns the callback response.
 func githubLogin(t *testing.T, c *tc, code, invite string) *http.Response {
 	t.Helper()
+	return githubVisit(t, c, "/api/auth/github/start?invite="+url.QueryEscape(invite), code)
+}
+
+func githubVisit(t *testing.T, c *tc, start, code string) *http.Response {
+	t.Helper()
 	hc := newNoRedirect()
-	resp, err := hc.Get(c.ts.URL + "/api/auth/github/start?invite=" + url.QueryEscape(invite))
+	resp, err := hc.Get(c.ts.URL + start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,18 +296,30 @@ func TestGitHubLogin(t *testing.T) {
 
 	// existing password account is linked ONLY through a verified email
 	password := c.signup2(sessionTokenFor(t, c, "octo@example.com"), "carol@example.com")
-	_ = password
 	gh.profile = map[string]any{"id": 3003, "login": "carol-gh", "name": "Carol"}
 	gh.emails = []map[string]any{{"email": "carol@example.com", "verified": false, "primary": true}}
 	if r := githubLogin(t, c, "good-code", ""); sessionCookie(r) != nil {
 		t.Fatal("an UNVERIFIED matching email must never take over an account")
 	}
 	gh.emails = []map[string]any{{"email": "carol@example.com", "verified": true, "primary": true}}
-	r = githubLogin(t, c, "good-code", "")
-	if ck := sessionCookie(r); ck == nil {
-		t.Fatal("verified email should link to the existing account")
+	// Even a verified address isn't enough: whoever has the mailbox today may not own this account, and whoever
+	// typed the address at sign-up may not own the mailbox. The account's own password decides.
+	if r := githubLogin(t, c, "good-code", ""); sessionCookie(r) != nil || !strings.Contains(r.Header.Get("Location"), "already+exists") {
+		t.Fatalf("a matching address must not open a password account: %s", r.Header.Get("Location"))
+	}
+	asBrowser(c, password)
+	start := c.expect(200, password, "POST", "/api/me/identities/github", nil)["url"].(string)
+	if r := githubVisit(t, c, start, "good-code"); r.Header.Get("Location") != "/#/account" {
+		t.Fatalf("connecting GitHub while signed in: %s", r.Header.Get("Location"))
+	}
+	if ck := sessionCookie(githubLogin(t, c, "good-code", "")); ck == nil {
+		t.Fatal("a connected GitHub account should sign in")
 	} else if _, me := meWithCookie(t, c, ck); me["user"].(map[string]any)["email"] != "carol@example.com" {
-		t.Fatalf("linked wrong account: %v", me)
+		t.Fatalf("connected to the wrong account: %v", me)
+	}
+	c.expect(200, password, "DELETE", "/api/me/identities/github", nil)
+	if r := githubLogin(t, c, "good-code", ""); sessionCookie(r) != nil {
+		t.Fatal("GitHub still signs in after it was disconnected")
 	}
 
 	// invited GitHub user can join
@@ -342,7 +359,15 @@ func TestCLIBrowserLogin(t *testing.T) {
 	}
 	c.expect(202, "", "POST", "/api/auth/cli/poll", map[string]any{"code": secret})
 	c.expect(401, "", "POST", "/api/auth/cli/approve", map[string]any{"user_code": userCode}) // must be signed in
+	if strings.Contains(start["url"].(string), userCode) {
+		t.Fatal("the code must be typed, not carried by a link somebody else could send")
+	}
+	c.expect(403, alice, "POST", "/api/auth/cli/approve", map[string]any{"user_code": userCode}) // a terminal can't approve another one
+	asBrowser(c, alice)
 	c.expect(404, alice, "POST", "/api/auth/cli/approve", map[string]any{"user_code": "ZZZZ-ZZZZ"})
+	if i := c.expect(200, alice, "GET", "/api/auth/cli/info?code="+strings.ReplaceAll(userCode, "-", ""), nil); i["device"] != "laptop" || i["ip"] == "" {
+		t.Fatal(i)
+	}
 	c.expect(200, alice, "POST", "/api/auth/cli/approve", map[string]any{"user_code": strings.ToLower(userCode)})
 	got := c.expect(200, "", "POST", "/api/auth/cli/poll", map[string]any{"code": secret})
 	c.expect(200, got["token"].(string), "GET", "/api/me", nil)

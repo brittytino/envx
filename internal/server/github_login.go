@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,8 +56,13 @@ func (a *App) handleGitHubStart(w http.ResponseWriter, r *http.Request, p *Princ
 	}
 	state := randToken(24)
 	// SameSite=Lax (not Strict): GitHub redirects back cross-site and the cookie must survive that.
+	// The second part is an invite, or a ticket for connecting GitHub to an account that is already signed in.
+	extra := r.URL.Query().Get("invite")
+	if l := r.URL.Query().Get("link"); l != "" {
+		extra = "link:" + l
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name: oauthCookie, Value: state + "|" + r.URL.Query().Get("invite"), Path: "/api/auth/github/",
+		Name: oauthCookie, Value: state + "|" + url.QueryEscape(clip(extra, 200)), Path: "/api/auth/github/",
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: strings.HasPrefix(a.baseURL(r), "https://"), MaxAge: 600,
 	})
 	http.Redirect(w, r, a.oauth().AuthorizeURL(state, a.baseURL(r)+"/api/auth/github/callback"), http.StatusFound)
@@ -79,12 +85,13 @@ func (a *App) handleGitHubCallback(w http.ResponseWriter, r *http.Request, p *Pr
 		redirectErr(w, r, "Sign-in session expired — please try again")
 		return nil
 	}
-	state, invite, _ := strings.Cut(c.Value, "|")
+	state, extra, _ := strings.Cut(c.Value, "|")
+	extra, _ = url.QueryUnescape(extra)
 	if state == "" || subtle.ConstantTimeCompare([]byte(state), []byte(q.Get("state"))) != 1 || q.Get("code") == "" {
 		redirectErr(w, r, "Sign-in could not be verified — please try again")
 		return nil
 	}
-	if !a.rl.allow("gh:"+p.IP, 30, 10*time.Minute) {
+	if !a.rl.allow("gh:"+ipKey(p.IP), 30, 10*time.Minute) {
 		redirectErr(w, r, "Too many attempts, try again later")
 		return nil
 	}
@@ -98,105 +105,143 @@ func (a *App) handleGitHubCallback(w http.ResponseWriter, r *http.Request, p *Pr
 		redirectErr(w, r, err.Error())
 		return nil
 	}
-	uid, err := a.githubUser(prof, invite)
-	if err != nil {
-		msg := err.Error()
+	fail := func(err error) error {
+		msg := "Something went wrong — please try again"
 		if ae, ok := err.(*apiErr); ok {
 			msg = ae.msg
+		} else {
+			log.Printf("github sign-in: %v", err)
 		}
 		redirectErr(w, r, msg)
 		return nil
 	}
-	if _, err := a.startSession(w, uid, "web", ""); err != nil {
+	x := extProfile{provider: "github", id: strconv.FormatInt(prof.ID, 10), login: prof.Login, name: prof.Name, emails: prof.Emails}
+	if ticket, ok := strings.CutPrefix(extra, "link:"); ok {
+		uid, ok := a.links.take(ticket)
+		if !ok {
+			return fail(errf(410, "That took too long — please try again"))
+		}
+		u := User{ID: uid}
+		if err := a.db.QueryRow(`SELECT email,name FROM users WHERE id=? AND disabled=0`, uid).Scan(&u.Email, &u.Name); err != nil {
+			return fail(err)
+		}
+		if err := a.linkIdentity(p, &u, x); err != nil {
+			return fail(err)
+		}
+		http.Redirect(w, r, "/#/account", http.StatusFound)
+		return nil
+	}
+	uid, err := a.externalUser(p, x, extra)
+	if err != nil {
+		return fail(err)
+	}
+	return a.finishExternal(w, r, p, uid, "github", prof.Login)
+}
+
+// finishExternal signs somebody in after GitHub vouched for them. An account with two-factor still owes its code.
+func (a *App) finishExternal(w http.ResponseWriter, r *http.Request, p *Principal, uid, method, login string) error {
+	u := User{ID: uid}
+	var disabled bool
+	if err := a.db.QueryRow(`SELECT email,disabled FROM users WHERE id=?`, uid).Scan(&u.Email, &disabled); err != nil {
 		return err
 	}
-	a.audit(&Principal{User: &User{Email: prof.Login + "@github"}, IP: p.IP}, "", "", "user.login", prof.Login, "github")
+	if disabled {
+		redirectErr(w, r, "This account is turned off. Ask the server administrator.")
+		return nil
+	}
+	if method != "sso" && a.has2FA(uid) {
+		http.Redirect(w, r, "/#/login?otp="+a.otp.add(uid, method), http.StatusFound)
+		return nil
+	}
+	if _, err := a.startSession(w, uid, "web", "", signIn{method: method}); err != nil {
+		return err
+	}
+	a.auditUser(p, &u, "user.login", u.Email, strings.TrimSpace(method+" "+login))
 	http.Redirect(w, r, "/#/", http.StatusFound)
 	return nil
 }
 
-// githubUser finds, links or creates the local account for a GitHub profile.
-func (a *App) githubUser(prof *github.Profile, inviteToken string) (string, error) {
-	gid := strconv.FormatInt(prof.ID, 10)
-	var uid string
-	// 1. already linked
-	if a.db.QueryRow(`SELECT user_id FROM identities WHERE provider='github' AND provider_id=?`, gid).Scan(&uid) == nil {
-		return uid, nil
-	}
-	if len(prof.Emails) == 0 {
-		return "", errf(400, "your GitHub account has no verified email address")
-	}
-	// 2. same VERIFIED email as an existing account → link (never link on unverified emails)
-	for _, e := range prof.Emails {
-		if a.db.QueryRow(`SELECT id FROM users WHERE email=?`, e).Scan(&uid) == nil {
-			_, err := a.db.Exec(`INSERT INTO identities(provider,provider_id,user_id,login,created_at) VALUES('github',?,?,?,?)`, gid, uid, prof.Login, now())
-			return uid, err
+// otpStore remembers who passed the first step elsewhere. Tickets last five minutes and allow five tries.
+type otpStore struct {
+	mu sync.Mutex
+	m  map[string]*otpTicket
+}
+
+type otpTicket struct {
+	uid, method string
+	tries       int
+	expires     time.Time
+}
+
+func (s *otpStore) init() { s.m = map[string]*otpTicket{} }
+
+func (s *otpStore) add(uid, method string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, t := range s.m {
+		if time.Now().After(t.expires) {
+			delete(s.m, k)
 		}
 	}
-	// 3. new account — same rules as password sign-up
-	var invID, invOrg, invRole string
-	first := a.userCount() == 0
-	email := prof.Emails[0]
-	if first && !a.setupCodeOK(inviteToken) {
-		return "", errf(403, "enter the setup code for this server first")
+	id := randToken(24)
+	s.m[id] = &otpTicket{uid: uid, method: method, expires: time.Now().Add(5 * time.Minute)}
+	return id
+}
+
+func (s *otpStore) try(id string) (otpTicket, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.m[id]
+	if t == nil || time.Now().After(t.expires) || t.tries >= 5 {
+		delete(s.m, id)
+		return otpTicket{}, false
 	}
-	if !first {
-		if inviteToken != "" {
-			var invEmail string
-			var exp int64
-			err := a.db.QueryRow(`SELECT id,org_id,email,role,expires_at FROM invites WHERE token_hash=?`, hashToken(inviteToken)).
-				Scan(&invID, &invOrg, &invEmail, &invRole, &exp)
-			if err != nil || exp < now() {
-				return "", errf(400, "this invite is invalid or has expired")
-			}
-			match := false
-			for _, e := range prof.Emails {
-				if strings.EqualFold(e, invEmail) {
-					match, email = true, strings.ToLower(invEmail)
-				}
-			}
-			if !match {
-				return "", errf(400, "this invite was issued for %s, which isn't a verified email on your GitHub account", invEmail)
-			}
-		} else if a.cfg.Signup != "open" {
-			return "", errf(403, "sign-up is invite-only; ask an admin for an invite link")
-		}
+	t.tries++
+	return *t, true
+}
+
+func (s *otpStore) done(id string) { s.mu.Lock(); delete(s.m, id); s.mu.Unlock() }
+
+// POST /api/auth/otp {ticket, code} finishes a GitHub sign-in for an account with two-factor.
+func (a *App) handleOTP(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	var in struct{ Ticket, Code string }
+	if err := readJSON(r, &in); err != nil {
+		return err
 	}
-	name := prof.Name
-	if name == "" {
-		name = prof.Login
+	if !a.rl.allow("otp:"+ipKey(p.IP), 30, 10*time.Minute) {
+		return errf(429, "too many attempts, try again in a few minutes")
 	}
-	uid = newID()
-	tx, err := a.db.Begin()
-	if err != nil {
-		return "", err
+	t, ok := a.otp.try(in.Ticket)
+	if !ok {
+		return errf(410, "this sign-in expired; start again")
 	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO users(id,email,name,pw_hash,created_at) VALUES(?,?,?,?,?)`, uid, email, name, noPassword, now()); err != nil {
-		if isUnique(err) {
-			return "", errf(409, "an account with this email already exists")
-		}
-		return "", err
+	if !a.rl.allow("2fa:"+t.uid, 10, 10*time.Minute) {
+		return errf(429, "too many attempts, try again in a few minutes")
 	}
-	if _, err := tx.Exec(`INSERT INTO identities(provider,provider_id,user_id,login,created_at) VALUES('github',?,?,?,?)`, gid, uid, prof.Login, now()); err != nil {
-		return "", err
+	if _, ok := a.check2FA(t.uid, in.Code); !ok {
+		return errf(401, "that code is not valid")
 	}
-	if _, err := createOrg(tx, uid, name+"'s workspace", slugify(prof.Login), true); err != nil {
-		return "", err
+	a.otp.done(in.Ticket)
+	if _, err := a.startSession(w, t.uid, "web", "", signIn{t.method, true}); err != nil {
+		return err
 	}
-	if invID != "" {
-		if _, err := tx.Exec(`INSERT INTO members(org_id,user_id,role,created_at) VALUES(?,?,?,?)`, invOrg, uid, invRole, now()); err != nil {
-			return "", err
-		}
-		tx.Exec(`DELETE FROM invites WHERE id=?`, invID)
-	}
-	return uid, tx.Commit()
+	u := User{ID: t.uid}
+	a.db.QueryRow(`SELECT email FROM users WHERE id=?`, t.uid).Scan(&u.Email)
+	a.auditUser(p, &u, "user.login", u.Email, t.method+" + two-factor")
+	writeJSON(w, 200, map[string]bool{"ok": true})
+	return nil
+}
+
+func (a *App) isDisabled(uid string) bool {
+	var d bool
+	a.db.QueryRow(`SELECT disabled FROM users WHERE id=?`, uid).Scan(&d)
+	return d
 }
 
 // ---------- browser-approved CLI login ("envx login --web") ----------
 //
-// The CLI shows a short code, the user confirms the SAME code in the browser, and only then does the
-// CLI receive a token. The code check stops someone from tricking you into approving their terminal.
+// The terminal shows a short code, the user types it in the browser, sees which computer is asking, and only then
+// does the terminal receive a token. The code is never part of a link: a link could come from somebody else.
 
 type cliLogin struct {
 	userCode string
@@ -204,6 +249,8 @@ type cliLogin struct {
 	approved bool
 	expires  time.Time
 	device   string
+	ip       string
+	started  int64
 }
 
 type cliAuthStore struct {
@@ -238,20 +285,24 @@ func newUserCode() string {
 }
 
 func (a *App) handleCLIStart(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	if !a.rl.allow("cli-start:"+p.IP, 20, 10*time.Minute) {
+	if !a.rl.allow("cli-start:"+ipKey(p.IP), 20, 10*time.Minute) {
 		return errf(429, "too many attempts, try again later")
 	}
 	var in struct{ Device string }
 	readJSON(r, &in)
-	l := &cliLogin{userCode: newUserCode(), expires: time.Now().Add(10 * time.Minute), device: in.Device}
+	l := &cliLogin{userCode: newUserCode(), expires: time.Now().Add(10 * time.Minute), device: clip(in.Device, 64), ip: p.IP, started: now()}
 	secret := randToken(32)
 	a.cliAuth.mu.Lock()
 	a.cliAuth.gc()
+	if len(a.cliAuth.m) >= 5000 {
+		a.cliAuth.mu.Unlock()
+		return errf(503, "too many terminals are signing in right now, try again in a few minutes")
+	}
 	a.cliAuth.m[secret] = l
 	a.cliAuth.mu.Unlock()
 	writeJSON(w, 200, map[string]any{
 		"code": secret, "user_code": l.userCode, "interval": 2, "expires_in": 600,
-		"url": a.baseURL(r) + "/#/cli?code=" + url.QueryEscape(l.userCode),
+		"url": a.baseURL(r) + "/#/cli",
 	})
 	return nil
 }
@@ -277,9 +328,41 @@ func (a *App) handleCLIPoll(w http.ResponseWriter, r *http.Request, p *Principal
 	return nil
 }
 
+// GET /api/auth/cli/info?code= tells which terminal is asking, before anyone approves it.
+func (a *App) handleCLIInfo(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	if err := browserOnly(p); err != nil {
+		return err
+	}
+	if !a.rl.allow("cli-code:"+p.User.ID, 20, 10*time.Minute) {
+		return errf(429, "too many attempts, try again in a few minutes")
+	}
+	a.cliAuth.mu.Lock()
+	defer a.cliAuth.mu.Unlock()
+	l := a.cliAuth.find(r.URL.Query().Get("code"))
+	if l == nil {
+		return errf(404, "code not found or expired — check the code in your terminal")
+	}
+	writeJSON(w, 200, map[string]any{"device": orDefault(l.device, "cli"), "ip": l.ip, "your_ip": p.IP, "started": l.started})
+	return nil
+}
+
+func (s *cliAuthStore) find(code string) *cliLogin {
+	s.gc()
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if len(code) == 8 { // typed without the dash
+		code = code[:4] + "-" + code[4:]
+	}
+	for _, l := range s.m {
+		if !l.approved && subtle.ConstantTimeCompare([]byte(l.userCode), []byte(code)) == 1 {
+			return l
+		}
+	}
+	return nil
+}
+
 func (a *App) handleCLIApprove(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	if p.User == nil {
-		return errForbidden
+	if err := browserOnly(p); err != nil {
+		return err
 	}
 	var in struct {
 		UserCode string `json:"user_code"`
@@ -287,26 +370,23 @@ func (a *App) handleCLIApprove(w http.ResponseWriter, r *http.Request, p *Princi
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	code := strings.ToUpper(strings.TrimSpace(in.UserCode))
+	if !a.rl.allow("cli-code:"+p.User.ID, 20, 10*time.Minute) {
+		return errf(429, "too many attempts, try again in a few minutes")
+	}
 	a.cliAuth.mu.Lock()
 	defer a.cliAuth.mu.Unlock()
-	a.cliAuth.gc()
-	for _, l := range a.cliAuth.m {
-		if l.userCode == code && !l.approved {
-			name := l.device
-			if name == "" {
-				name = "cli"
-			}
-			tok := newToken("envxc")
-			if _, err := a.db.Exec(`INSERT INTO tokens(id,hash,kind,name,user_id,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)`,
-				newID(), hashToken(tok), "cli", name, p.User.ID, p.User.ID, now(), now()+180*24*3600); err != nil {
-				return err
-			}
-			l.token, l.approved = tok, true
-			a.audit(p, "", "", "cli.login", name, "browser approval")
-			writeJSON(w, 200, map[string]bool{"ok": true})
-			return nil
-		}
+	l := a.cliAuth.find(in.UserCode)
+	if l == nil {
+		return errf(404, "code not found or expired — check the code in your terminal")
 	}
-	return errf(404, "code not found or expired — check the code in your terminal")
+	name := orDefault(l.device, "cli")
+	tok := newToken("envxc")
+	if _, err := a.db.Exec(`INSERT INTO tokens(id,hash,kind,name,user_id,created_by,created_at,expires_at,method,mfa,last_ip) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		newID(), hashToken(tok), "cli", name, p.User.ID, p.User.ID, now(), now()+cliTTL, p.Tok.Method, p.Tok.MFA, l.ip); err != nil {
+		return err
+	}
+	l.token, l.approved = tok, true
+	a.auditUser(p, p.User, "cli.login", name, "approved in the browser for "+l.ip)
+	writeJSON(w, 200, map[string]bool{"ok": true})
+	return nil
 }

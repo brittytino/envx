@@ -2,7 +2,9 @@
 package db
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -195,6 +197,231 @@ CREATE INDEX idx_changes_project ON change_requests(project_id, status);
 UPDATE environments SET slug='dev', name='Dev' WHERE slug='development' AND NOT EXISTS(SELECT 1 FROM environments e WHERE e.project_id=environments.project_id AND e.slug='dev');
 UPDATE environments SET slug='stage', name='Stage' WHERE slug='staging' AND NOT EXISTS(SELECT 1 FROM environments e WHERE e.project_id=environments.project_id AND e.slug='stage');
 UPDATE environments SET slug='main', name='Main' WHERE slug='production' AND NOT EXISTS(SELECT 1 FROM environments e WHERE e.project_id=environments.project_id AND e.slug='main');
+`, `
+-- v0.3: organization administration.
+ALTER TABLE users ADD COLUMN server_admin INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0; -- an identity provider or an e-mailed link proved it
+UPDATE users SET email_verified=1 WHERE id IN (SELECT user_id FROM identities);
+UPDATE users SET server_admin=1 WHERE rowid=(SELECT MIN(rowid) FROM users); -- the account that set the server up
+ALTER TABLE orgs ADD COLUMN policy TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE members ADD COLUMN last_active INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE members ADD COLUMN invited_by TEXT NOT NULL DEFAULT '';     -- user id
+ALTER TABLE invites ADD COLUMN emailed INTEGER NOT NULL DEFAULT 0;       -- only the invited person has seen the link
+ALTER TABLE invites ADD COLUMN extra TEXT NOT NULL DEFAULT '{}';      -- project roles and groups given on joining
+ALTER TABLE tokens ADD COLUMN method TEXT NOT NULL DEFAULT '';      -- how the person signed in: password | github | sso
+ALTER TABLE tokens ADD COLUMN mfa INTEGER NOT NULL DEFAULT 0;       -- a second factor was checked for this session
+ALTER TABLE tokens ADD COLUMN allowed_ips TEXT NOT NULL DEFAULT '';
+ALTER TABLE tokens ADD COLUMN last_ip TEXT NOT NULL DEFAULT '';
+ALTER TABLE tokens ADD COLUMN owner_id TEXT NOT NULL DEFAULT '';         -- who answers for a service token
+UPDATE tokens SET owner_id=COALESCE((SELECT id FROM users WHERE email=tokens.created_by),'') WHERE kind='service';
+ALTER TABLE webhooks ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE change_requests ADD COLUMN user_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE change_requests ADD COLUMN base TEXT NOT NULL DEFAULT '{}';   -- versions the author's change was written against
+ALTER TABLE change_requests ADD COLUMN note TEXT NOT NULL DEFAULT '';
+ALTER TABLE change_requests ADD COLUMN review_note TEXT NOT NULL DEFAULT '';
+UPDATE change_requests SET user_id=COALESCE((SELECT id FROM users WHERE email=change_requests.created_by),'');
+CREATE INDEX idx_tokens_user ON tokens(user_id);
+CREATE INDEX idx_tokens_expiry ON tokens(expires_at);
+
+-- people and what they can reach
+CREATE TABLE groups(
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  name TEXT NOT NULL COLLATE NOCASE,
+  external TEXT NOT NULL DEFAULT '',                                -- group name sent by single sign-on
+  created_at INTEGER NOT NULL,
+  UNIQUE(org_id, name)
+);
+CREATE TABLE group_members(
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  source TEXT NOT NULL DEFAULT 'manual',                            -- manual | sso
+  PRIMARY KEY(group_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_group_members_user ON group_members(user_id);
+CREATE TABLE project_access(
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  subject_kind TEXT NOT NULL,                                       -- user | group
+  subject_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  PRIMARY KEY(project_id, subject_kind, subject_id)
+) WITHOUT ROWID;
+CREATE INDEX idx_project_access_subject ON project_access(subject_kind, subject_id);
+CREATE TABLE grants(
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  env_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  level TEXT NOT NULL,                                              -- read | write
+  reason TEXT NOT NULL DEFAULT '',
+  hours INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',                           -- pending | active | denied | revoked
+  emergency INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  decided_by TEXT NOT NULL DEFAULT '',
+  decided_at INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_grants_user ON grants(user_id, project_id, status);
+CREATE INDEX idx_grants_org ON grants(org_id, status);
+
+-- projects: restricted access and a trash can
+ALTER TABLE projects ADD COLUMN restricted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE projects ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE projects ADD COLUMN deleted_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN old_slug TEXT NOT NULL DEFAULT '';
+ALTER TABLE environments ADD COLUMN deleted_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE environments ADD COLUMN deleted_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE environments ADD COLUMN old_slug TEXT NOT NULL DEFAULT '';
+
+-- variables: notes and rotation
+ALTER TABLE secrets ADD COLUMN note TEXT NOT NULL DEFAULT '';
+ALTER TABLE secrets ADD COLUMN rotate_days INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE secrets ADD COLUMN due_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE secrets ADD COLUMN flagged TEXT NOT NULL DEFAULT '';    -- why this value should be replaced
+CREATE INDEX idx_secrets_project ON secrets(project_id);
+CREATE INDEX idx_secrets_due ON secrets(due_at) WHERE due_at>0;
+CREATE INDEX idx_versions_project ON secret_versions(project_id);
+
+-- analytics: small counters instead of scanning the audit log
+CREATE TABLE usage_daily(
+  org_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  env_id TEXT NOT NULL,
+  day INTEGER NOT NULL,                                             -- days since 1970, UTC
+  kind TEXT NOT NULL,                                               -- pull | view | change
+  who TEXT NOT NULL,                                                -- human | machine
+  n INTEGER NOT NULL,
+  PRIMARY KEY(org_id, day, project_id, env_id, kind, who)
+) WITHOUT ROWID;
+CREATE TABLE reads(                                                 -- who has seen which scope, and when last
+  env_id TEXT NOT NULL,
+  service_id TEXT NOT NULL,
+  subject TEXT NOT NULL,                                            -- user id, or token:<id>
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  PRIMARY KEY(env_id, service_id, subject)
+) WITHOUT ROWID;
+CREATE INDEX idx_reads_subject ON reads(subject);
+
+-- audit: who exactly, a tamper-evident seal, and delivery to other systems
+ALTER TABLE audit ADD COLUMN actor_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit ADD COLUMN project TEXT NOT NULL DEFAULT '';           -- project name at the time, readable after deletion
+UPDATE audit SET project=COALESCE((SELECT slug FROM projects WHERE id=audit.project_id),'') WHERE project_id<>'';
+UPDATE audit SET actor_id=COALESCE((SELECT id FROM users WHERE email=audit.actor),'');
+ALTER TABLE audit ADD COLUMN seal TEXT NOT NULL DEFAULT '';
+ALTER TABLE audit ADD COLUMN reads INTEGER NOT NULL DEFAULT 0;           -- 1 = somebody only looked; its own seal chain and retention
+UPDATE audit SET reads=1 WHERE action IN ('secrets.pull','secrets.view','secrets.history','change.view');
+CREATE INDEX idx_audit_changes ON audit(org_id, id DESC) WHERE reads=0;
+CREATE INDEX idx_audit_actor ON audit(org_id, actor_id, id DESC);
+CREATE INDEX idx_audit_project ON audit(project_id, id DESC);
+CREATE TABLE audit_heads(
+  org_id TEXT NOT NULL,
+  reads INTEGER NOT NULL,
+  anchor TEXT NOT NULL DEFAULT '',                                  -- seal of the newest event removed by retention
+  head TEXT NOT NULL DEFAULT '',                                     -- seal of the newest event
+  PRIMARY KEY(org_id, reads)
+) WITHOUT ROWID;
+CREATE TABLE org_hooks(
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                                               -- alerts | audit
+  name TEXT NOT NULL DEFAULT '',
+  host TEXT NOT NULL,
+  config_enc BLOB NOT NULL,
+  cursor INTEGER NOT NULL DEFAULT 0,
+  fails INTEGER NOT NULL DEFAULT 0,
+  retry_at INTEGER NOT NULL DEFAULT 0,
+  last_status TEXT NOT NULL DEFAULT '',
+  last_at INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+
+-- CI without stored tokens (OpenID Connect)
+CREATE TABLE trusts(
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  issuer TEXT NOT NULL,
+  subject TEXT NOT NULL,                                            -- repository, for GitHub and GitLab
+  ref TEXT NOT NULL DEFAULT '',                                     -- branch or environment pattern
+  pinned_id TEXT NOT NULL DEFAULT '',                               -- repository id seen first; a re-created repo doesn't match
+  env_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+  service_id TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  last_used INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_trusts_project ON trusts(project_id);
+
+-- a developer's own value for a variable; never used by CI, sync or promote
+CREATE TABLE personal_values(
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  env_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+  service_id TEXT NOT NULL DEFAULT '',
+  key TEXT NOT NULL,
+  value BLOB NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(user_id, env_id, service_id, key)
+) WITHOUT ROWID;
+CREATE INDEX idx_personal_project ON personal_values(project_id);
+
+-- access reviews: a snapshot of who can reach what, and what was decided about each line
+CREATE TABLE reviews(
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',                              -- open | done
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  done_by TEXT NOT NULL DEFAULT '',
+  done_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE review_items(
+  id TEXT PRIMARY KEY,
+  review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                                               -- member | token | trust
+  subject_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  access TEXT NOT NULL,                                             -- JSON snapshot
+  flags TEXT NOT NULL DEFAULT '[]',
+  decision TEXT NOT NULL DEFAULT '',                                -- '' | keep | remove
+  note TEXT NOT NULL DEFAULT '',
+  decided_by TEXT NOT NULL DEFAULT '',
+  decided_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_review_items ON review_items(review_id);
+
+-- server-wide settings; values are encrypted with the master key
+CREATE TABLE settings(
+  key TEXT PRIMARY KEY,
+  value BLOB NOT NULL,
+  updated_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+-- start the analytics from what the audit log already knows
+INSERT INTO usage_daily(org_id,project_id,env_id,day,kind,who,n)
+  SELECT a.org_id,a.project_id,e.id,a.at/86400,
+    CASE a.action WHEN 'secrets.pull' THEN 'pull' WHEN 'secrets.view' THEN 'view' ELSE 'change' END,
+    CASE WHEN a.actor LIKE 'token:%' THEN 'machine' ELSE 'human' END, COUNT(*)
+  FROM audit a JOIN environments e ON e.project_id=a.project_id AND e.slug=CASE substr(a.target,1,instr(a.target,'/')-1)
+    WHEN 'development' THEN 'dev' WHEN 'staging' THEN 'stage' WHEN 'production' THEN 'main' ELSE substr(a.target,1,instr(a.target,'/')-1) END
+  WHERE a.action IN ('secrets.pull','secrets.view','secrets.update','secrets.import','secrets.rollback')
+  GROUP BY 1,2,3,4,5,6;
+INSERT INTO reads(env_id,service_id,subject,first_at,last_at,n)
+  SELECT e.id,COALESCE(s.id,''),u.id,MIN(a.at),MAX(a.at),COUNT(*)
+  FROM audit a JOIN environments e ON e.project_id=a.project_id AND e.slug=CASE substr(a.target,1,instr(a.target,'/')-1)
+    WHEN 'development' THEN 'dev' WHEN 'staging' THEN 'stage' WHEN 'production' THEN 'main' ELSE substr(a.target,1,instr(a.target,'/')-1) END
+  JOIN users u ON u.id=a.actor_id
+  LEFT JOIN services s ON s.project_id=a.project_id AND s.name=substr(a.target,instr(a.target,'/')+1)
+  WHERE a.action IN ('secrets.pull','secrets.view') AND (s.id IS NOT NULL OR a.target LIKE '%/shared')
+  GROUP BY 1,2,3;
+UPDATE members SET last_active=COALESCE((SELECT MAX(a.at) FROM audit a WHERE a.org_id=members.org_id AND a.actor_id=members.user_id),0);
 `}
 
 // Open opens (creating if needed) the database under dataDir.
@@ -209,33 +436,73 @@ func Open(dataDir string) (*sql.DB, error) {
 		return nil, err
 	}
 	d.SetMaxOpenConns(8)
-	if err := migrate(d); err != nil {
+	if err := migrate(d, dataDir); err != nil {
+		d.Close()
 		return nil, err
 	}
 	return d, nil
 }
 
-func migrate(d *sql.DB) error {
-	var v int
-	if err := d.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+// migrate brings the schema up to date. It uses one connection with foreign keys off, because rebuilding a table
+// would otherwise delete everything that refers to it, and it copies an existing database first.
+func migrate(d *sql.DB, dataDir string) error {
+	ctx := context.Background()
+	c, err := d.Conn(ctx)
+	if err != nil {
 		return err
 	}
+	defer c.Close()
+	var v int
+	if err := c.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
+	}
+	if v > len(migrations) {
+		return fmt.Errorf("this database was last used by a newer version of envx (schema %d, this version knows %d); update envx instead of going back", v, len(migrations))
+	}
+	if v == len(migrations) {
+		return nil
+	}
+	if v > 0 {
+		dst := filepath.Join(dataDir, fmt.Sprintf("envx-before-schema-%d.db", len(migrations)))
+		if _, err := os.Stat(dst); os.IsNotExist(err) {
+			if _, err := c.ExecContext(ctx, "VACUUM INTO ?", dst); err != nil {
+				return fmt.Errorf("could not copy the database before upgrading it: %w", err)
+			}
+			os.Chmod(dst, 0o600)
+		}
+	}
+	if _, err := c.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		return err
+	}
+	defer c.ExecContext(ctx, "PRAGMA foreign_keys=ON")
 	for i := v; i < len(migrations); i++ {
-		tx, err := d.Begin()
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(migrations[i]); err != nil {
-			tx.Rollback()
-			return fmt.Errorf("migration %d: %w", i+1, err)
-		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
-			tx.Rollback()
-			return err
-		}
-		if err := tx.Commit(); err != nil {
-			return err
+		if err := migrateStep(ctx, c, i); err != nil {
+			return fmt.Errorf("schema %d: %w", i+1, err)
 		}
 	}
 	return nil
+}
+
+func migrateStep(ctx context.Context, c *sql.Conn, i int) error {
+	tx, err := c.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(migrations[i]); err != nil {
+		return err
+	}
+	rows, err := tx.Query("PRAGMA foreign_key_check")
+	if err != nil {
+		return err
+	}
+	broken := rows.Next()
+	rows.Close()
+	if broken {
+		return errors.New("the upgrade would leave rows that point nowhere; nothing was changed")
+	}
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

@@ -16,13 +16,16 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/brittytino/envx/internal/brand"
 	"github.com/brittytino/envx/internal/db"
@@ -86,7 +89,14 @@ type App struct {
 	rl  *limiter
 
 	cliAuth cliAuthStore // pending browser-approved CLI logins
+	otp     otpStore     // signed in with GitHub, still owes a two-factor code
+	links   linkStore    // connecting an outside account to a signed-in person
 	sync    syncState    // GitHub sync coordination
+
+	ctx     context.Context
+	stop    context.CancelFunc
+	auditMu sync.Mutex
+	sealKey []byte // seals the audit log
 }
 
 // New opens storage and builds the HTTP handler.
@@ -100,8 +110,13 @@ func New(cfg Config, ui fs.FS) (*App, http.Handler, error) {
 		return nil, nil, err
 	}
 	a := &App{db: d, v: v, cfg: cfg, rl: newLimiter()}
+	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.cliAuth.init()
+	a.otp.init()
 	a.sync.init()
+	if a.sealKey, err = a.serverKey("audit_seal"); err != nil {
+		return nil, nil, err
+	}
 	if cfg.SyncDelay > 0 {
 		a.sync.delay = cfg.SyncDelay
 	}
@@ -114,12 +129,15 @@ func Run(cfg Config, ui fs.FS) error {
 		return err
 	}
 	defer a.db.Close()
+	defer a.stop()
 	go a.janitor()
+	go a.streamAudit()
 	srv := &http.Server{
 		Addr: cfg.Addr, Handler: h,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 120 * time.Second,
 	}
+	drained := make(chan struct{})
 	go func() {
 		c := make(chan os.Signal, 1)
 		signal.Notify(c, os.Interrupt, syscall.SIGTERM)
@@ -127,11 +145,13 @@ func Run(cfg Config, ui fs.FS) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		srv.Shutdown(ctx)
+		close(drained)
 	}()
 	log.Printf("%s %s listening on %s (data: %s, signup: %s)", brand.Name, brand.Version, cfg.Addr, cfg.DataDir, cfg.Signup)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-drained // ListenAndServe returns at once; requests that are still running get their ten seconds
 	return nil
 }
 
@@ -140,11 +160,12 @@ func Run(cfg Config, ui fs.FS) error {
 type apiErr struct {
 	code int
 	msg  string
+	why  string // machine-readable reason the UI acts on, e.g. "need_2fa"
 }
 
 func (e *apiErr) Error() string { return e.msg }
 func errf(code int, f string, a ...any) *apiErr {
-	return &apiErr{code, fmt.Sprintf(f, a...)}
+	return &apiErr{code: code, msg: fmt.Sprintf(f, a...)}
 }
 
 var (
@@ -162,9 +183,14 @@ type Principal struct {
 
 type User struct {
 	ID, Email, Name string
+	ServerAdmin     bool
 }
 type Token struct {
 	ID, Kind, Name, UserID, ProjectID, EnvID, ServiceID string
+	Method                                              string // how the person signed in: password | github | sso
+	MFA                                                 bool   // a second factor was checked for this session
+	AllowedIPs                                          string
+	CreatedAt                                           int64
 }
 
 func (p *Principal) Actor() string {
@@ -177,19 +203,37 @@ func (p *Principal) Actor() string {
 	return "anonymous"
 }
 
+// ActorID identifies the caller even after a rename: a user id, or token:<id>.
+func (p *Principal) ActorID() string {
+	if p.User != nil {
+		return p.User.ID
+	}
+	if p.Tok != nil && p.Tok.ID != "" {
+		return "token:" + p.Tok.ID
+	}
+	return ""
+}
+
 type hfn func(w http.ResponseWriter, r *http.Request, p *Principal) error
 
 // api wraps a handler with authentication, CSRF protection and error mapping.
 func (a *App) api(auth bool, fn hfn) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
-		p := a.authenticate(r)
+		limit := int64(4 << 20)
+		if !auth {
+			limit = 64 << 10 // strangers have nothing big to say
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+		p, why := a.authenticate(r)
 		if p == nil {
 			p = &Principal{}
 		}
 		p.IP = a.clientIP(r)
 		if auth && p.Tok == nil {
-			writeErr(w, errAuth)
+			if why == nil {
+				why = errAuth
+			}
+			writeErr(w, why)
 			return
 		}
 		if p.ViaCookie && r.Method != http.MethodGet && r.Header.Get("X-Requested-With") != brand.Name {
@@ -213,7 +257,11 @@ func writeErr(w http.ResponseWriter, err error) {
 			ae = errf(500, "internal error")
 		}
 	}
-	writeJSON(w, ae.code, map[string]string{"error": ae.msg})
+	out := map[string]string{"error": ae.msg}
+	if ae.why != "" {
+		out["why"] = ae.why
+	}
+	writeJSON(w, ae.code, out)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -238,8 +286,8 @@ func readJSON(r *http.Request, v any) error {
 }
 
 func (a *App) clientIP(r *http.Request) string {
-	if f := r.Header.Get("X-Forwarded-For"); f != "" && a.cfg.TrustProxy {
-		parts := strings.Split(f, ",")
+	if f := r.Header.Values("X-Forwarded-For"); len(f) > 0 && a.cfg.TrustProxy {
+		parts := strings.Split(f[len(f)-1], ",")
 		return strings.TrimSpace(parts[len(parts)-1]) // the hop our own proxy appended
 	}
 	h, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -296,6 +344,20 @@ func slugify(s string) string {
 	return s
 }
 
+// clip makes free text safe to show and to put in e-mails: one line, no control characters, limited length.
+func clip(s string, max int) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, s))
+	if r := []rune(s); len(r) > max {
+		s = strings.TrimSpace(string(r[:max]))
+	}
+	return s
+}
+
 func isUnique(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE")
 }
@@ -308,6 +370,16 @@ type limiter struct {
 }
 
 func newLimiter() *limiter { return &limiter{m: map[string][]time.Time{}} }
+
+// ipKey groups an IPv6 network: one customer usually controls a whole /64.
+func ipKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Unmap().Is4() {
+		return ip
+	}
+	p, _ := a.WithZone("").Prefix(64)
+	return p.String()
+}
 
 func (l *limiter) allow(key string, max int, window time.Duration) bool {
 	l.mu.Lock()
@@ -324,8 +396,21 @@ func (l *limiter) allow(key string, max int, window time.Duration) bool {
 		return false
 	}
 	l.m[key] = append(keep, time.Now())
-	if len(l.m) > 10000 { // bound memory
-		l.m = map[string][]time.Time{key: l.m[key]}
+	if len(l.m) > 20000 { // bound memory: forget the counters that were quiet longest, never the busy ones
+		type kv struct {
+			k string
+			t time.Time
+		}
+		all := make([]kv, 0, len(l.m))
+		for k, v := range l.m {
+			all = append(all, kv{k, v[len(v)-1]})
+		}
+		sort.Slice(all, func(i, j int) bool { return all[i].t.Before(all[j].t) })
+		for _, x := range all[:len(all)/2] {
+			if len(l.m[x.k]) < 3 {
+				delete(l.m, x.k)
+			}
+		}
 	}
 	return true
 }
@@ -334,7 +419,14 @@ func (l *limiter) allow(key string, max int, window time.Duration) bool {
 
 const cookieName = "envx_session"
 
-func (a *App) authenticate(r *http.Request) *Principal {
+// unavailable: trouble with the database must never look like a revoked token or a missing project.
+func unavailable(err error) error {
+	log.Printf("database: %v", err)
+	return errf(503, "envx can't read its database right now, try again shortly")
+}
+
+// authenticate finds out who is calling. The error says why a credential was refused, if there is more to say.
+func (a *App) authenticate(r *http.Request) (*Principal, error) {
 	var raw string
 	cookie := false
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
@@ -343,49 +435,71 @@ func (a *App) authenticate(r *http.Request) *Principal {
 		raw, cookie = c.Value, true
 	}
 	if raw == "" {
-		return nil
+		return nil, nil
 	}
 	var t Token
 	var exp, last int64
-	err := a.db.QueryRow(`SELECT id,kind,name,user_id,project_id,env_id,service_id,expires_at,last_used FROM tokens WHERE hash=?`,
-		hashToken(raw)).Scan(&t.ID, &t.Kind, &t.Name, &t.UserID, &t.ProjectID, &t.EnvID, &t.ServiceID, &exp, &last)
-	if err != nil || (exp != 0 && exp < now()) {
-		return nil
+	var lastIP string
+	err := a.db.QueryRow(`SELECT id,kind,name,user_id,project_id,env_id,service_id,method,mfa,allowed_ips,created_at,expires_at,last_used,last_ip FROM tokens WHERE hash=?`,
+		hashToken(raw)).Scan(&t.ID, &t.Kind, &t.Name, &t.UserID, &t.ProjectID, &t.EnvID, &t.ServiceID, &t.Method, &t.MFA, &t.AllowedIPs, &t.CreatedAt, &exp, &last, &lastIP)
+	switch {
+	case err == sql.ErrNoRows:
+		return nil, nil
+	case err != nil:
+		return nil, unavailable(err)
+	case exp != 0 && exp < now():
+		return nil, errf(401, "this %s expired on %s", map[bool]string{true: "token", false: "sign-in"}[t.Kind == "service"], time.Unix(exp, 0).UTC().Format("2 January 2006"))
 	}
-	if last < now()-300 {
-		a.db.Exec(`UPDATE tokens SET last_used=? WHERE id=?`, now(), t.ID)
+	ip := a.clientIP(r)
+	if t.AllowedIPs != "" && !ipAllowed(ip, strings.Fields(t.AllowedIPs)) {
+		return nil, errf(401, "this token can't be used from %s", ip)
 	}
 	p := &Principal{Tok: &t, ViaCookie: cookie}
 	if t.UserID != "" {
 		var u User
-		if a.db.QueryRow(`SELECT id,email,name FROM users WHERE id=?`, t.UserID).Scan(&u.ID, &u.Email, &u.Name) != nil {
-			return nil
+		var disabled bool
+		err := a.db.QueryRow(`SELECT id,email,name,server_admin,disabled FROM users WHERE id=?`, t.UserID).Scan(&u.ID, &u.Email, &u.Name, &u.ServerAdmin, &disabled)
+		if err != nil && err != sql.ErrNoRows {
+			return nil, unavailable(err)
+		}
+		if err != nil || disabled {
+			return nil, nil
 		}
 		p.User = &u
 	}
-	return p
-}
-
-func (a *App) audit(p *Principal, orgID, projID, action, target, detail string) {
-	if len(detail) > 600 {
-		detail = detail[:600] + "…"
+	if last < now()-300 || lastIP != ip {
+		a.db.Exec(`UPDATE tokens SET last_used=?,last_ip=? WHERE id=?`, now(), ip, t.ID)
+		if p.User != nil {
+			a.db.Exec(`UPDATE members SET last_active=? WHERE user_id=?`, now(), p.User.ID)
+		}
 	}
-	_, err := a.db.Exec(`INSERT INTO audit(org_id,project_id,actor,action,target,detail,ip,at) VALUES(?,?,?,?,?,?,?,?)`,
-		orgID, projID, p.Actor(), action, target, detail, p.IP, now())
-	if err != nil {
-		log.Printf("audit: %v", err)
-	}
+	return p, nil
 }
 
 // ---------- roles ----------
 
-var rank = map[string]int{"viewer": 1, "member": 2, "admin": 3, "owner": 4}
+// A guest belongs to the organization but sees only the projects they were added to.
+var rank = map[string]int{"guest": 0, "viewer": 1, "member": 2, "admin": 3, "owner": 4}
 
 func validRole(r string) bool { _, ok := rank[r]; return ok }
+
+// validEnvRole: guests have no rights of their own, so an environment can't be opened to them.
+func validEnvRole(r string) bool { return validRole(r) && r != "guest" }
 
 type Org struct {
 	ID, Name, Slug string
 	Personal       bool
+	Policy         Policy
+}
+
+func scanOrg(row interface{ Scan(...any) error }, extra ...any) (*Org, error) {
+	var o Org
+	var pol string
+	if err := row.Scan(append([]any{&o.ID, &o.Name, &o.Slug, &o.Personal, &pol}, extra...)...); err != nil {
+		return nil, err
+	}
+	o.Policy = parsePolicy(pol)
+	return &o, nil
 }
 
 // orgFor returns the org and the caller's role. Only human members have access.
@@ -393,52 +507,162 @@ func (a *App) orgFor(p *Principal, slug string) (*Org, string, error) {
 	if p.User == nil {
 		return nil, "", errForbidden
 	}
-	var o Org
 	var role string
-	err := a.db.QueryRow(`SELECT o.id,o.name,o.slug,o.personal,m.role FROM orgs o JOIN members m ON m.org_id=o.id AND m.user_id=? WHERE o.slug=?`,
-		p.User.ID, slug).Scan(&o.ID, &o.Name, &o.Slug, &o.Personal, &role)
-	if err != nil {
+	o, err := scanOrg(a.db.QueryRow(`SELECT o.id,o.name,o.slug,o.personal,o.policy,m.role FROM orgs o JOIN members m ON m.org_id=o.id AND m.user_id=? WHERE o.slug=?`,
+		p.User.ID, slug), &role)
+	if err == sql.ErrNoRows {
 		return nil, "", errNotFound
+	} else if err != nil {
+		return nil, "", unavailable(err)
 	}
-	return &o, role, nil
+	if err := enforce(p, o, role); err != nil {
+		return nil, "", err
+	}
+	return o, role, nil
+}
+
+// orgAdmin is orgFor for the administration endpoints.
+func (a *App) orgAdmin(p *Principal, r *http.Request) (*Org, string, error) {
+	o, role, err := a.orgFor(p, r.PathValue("org"))
+	if err == nil && rank[role] < rank["admin"] {
+		err = errForbidden
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return o, role, nil
 }
 
 type Project struct {
 	ID, OrgID, Name, Slug, RepoURL string
 	Wrapped                        []byte
+	Restricted                     bool
 }
 
 type Access struct {
-	Org  *Org
-	Proj *Project
-	Role string // viewer|member|admin|owner, or "service"
-	Tok  *Token
+	Org     *Org
+	Proj    *Project
+	Role    string // effective role in this project: viewer|member|admin|owner, or "service"
+	OrgRole string // role in the organization
+	Tok     *Token
+	Grants  map[string]string // environment id -> read|write, while a temporary grant lasts
+	Urgent  map[string]bool   // environment id -> opened in an emergency: changes don't wait for approval
+}
+
+// effectiveRole combines the organization role with roles given on the project itself. Rights only add up:
+// organization admins always keep theirs, a restricted project gives nothing to anyone who wasn't added.
+func effectiveRole(orgRole string, restricted bool, given string) string {
+	if rank[orgRole] >= rank["admin"] {
+		return orgRole
+	}
+	base := orgRole
+	if restricted || orgRole == "guest" {
+		base = ""
+	}
+	if rank[given] > rank[base] {
+		return given
+	}
+	return base
+}
+
+// givenRoles returns the best role given to a user on each project, directly or through a group.
+func (a *App) givenRoles(orgID, userID string) (map[string]string, error) {
+	rows, err := a.db.Query(`SELECT x.project_id,x.role FROM project_access x JOIN projects p ON p.id=x.project_id WHERE p.org_id=? AND
+	  ((x.subject_kind='user' AND x.subject_id=?) OR (x.subject_kind='group' AND x.subject_id IN (SELECT group_id FROM group_members WHERE user_id=?)))`, orgID, userID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var pid, role string
+		if err := rows.Scan(&pid, &role); err != nil {
+			return nil, err
+		}
+		if rank[role] > rank[out[pid]] {
+			out[pid] = role
+		}
+	}
+	return out, rows.Err()
 }
 
 func (a *App) projectFor(p *Principal, orgSlug, projSlug string) (*Access, error) {
-	var o Org
-	err := a.db.QueryRow(`SELECT id,name,slug,personal FROM orgs WHERE slug=?`, orgSlug).Scan(&o.ID, &o.Name, &o.Slug, &o.Personal)
-	if err != nil {
+	o, err := scanOrg(a.db.QueryRow(`SELECT id,name,slug,personal,policy FROM orgs WHERE slug=?`, orgSlug))
+	if err == sql.ErrNoRows {
 		return nil, errNotFound
+	} else if err != nil {
+		return nil, unavailable(err)
 	}
 	var pr Project
-	err = a.db.QueryRow(`SELECT id,org_id,name,slug,repo_url,wrapped_dek FROM projects WHERE org_id=? AND slug=?`, o.ID, projSlug).
-		Scan(&pr.ID, &pr.OrgID, &pr.Name, &pr.Slug, &pr.RepoURL, &pr.Wrapped)
-	if err != nil {
+	err = a.db.QueryRow(`SELECT id,org_id,name,slug,repo_url,wrapped_dek,restricted FROM projects WHERE org_id=? AND slug=? AND deleted_at=0`, o.ID, projSlug).
+		Scan(&pr.ID, &pr.OrgID, &pr.Name, &pr.Slug, &pr.RepoURL, &pr.Wrapped, &pr.Restricted)
+	if err == sql.ErrNoRows {
 		return nil, errNotFound
+	} else if err != nil {
+		return nil, unavailable(err)
 	}
-	acc := &Access{Org: &o, Proj: &pr}
+	acc := &Access{Org: o, Proj: &pr}
 	if p.User != nil {
-		err := a.db.QueryRow(`SELECT role FROM members WHERE org_id=? AND user_id=?`, o.ID, p.User.ID).Scan(&acc.Role)
-		if err != nil {
+		if err := a.db.QueryRow(`SELECT role FROM members WHERE org_id=? AND user_id=?`, o.ID, p.User.ID).Scan(&acc.OrgRole); err == sql.ErrNoRows {
 			return nil, errNotFound
+		} else if err != nil {
+			return nil, unavailable(err)
+		}
+		if err := a.resolveAccess(acc, p.User.ID); err != nil {
+			return nil, err
+		}
+		if acc.Role == "" {
+			return nil, errNotFound // don't reveal that the project exists
 		}
 	} else if p.Tok != nil && p.Tok.Kind == "service" && p.Tok.ProjectID == pr.ID {
 		acc.Role, acc.Tok = "service", p.Tok
 	} else {
 		return nil, errNotFound
 	}
+	if err := enforce(p, o, acc.OrgRole); err != nil {
+		return nil, err
+	}
 	return acc, nil
+}
+
+// resolveAccess fills in the effective role and temporary grants of a user. acc.OrgRole must be set.
+func (a *App) resolveAccess(acc *Access, userID string) error {
+	given := ""
+	rows, err := a.db.Query(`SELECT role FROM project_access WHERE project_id=? AND
+	  ((subject_kind='user' AND subject_id=?) OR (subject_kind='group' AND subject_id IN (SELECT group_id FROM group_members WHERE user_id=?)))`, acc.Proj.ID, userID, userID)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var role string
+		rows.Scan(&role)
+		if rank[role] > rank[given] {
+			given = role
+		}
+	}
+	rows.Close()
+	acc.Role = effectiveRole(acc.OrgRole, acc.Proj.Restricted, given)
+	if acc.Role == "" {
+		return nil
+	}
+	rows, err = a.db.Query(`SELECT env_id,level,emergency FROM grants WHERE user_id=? AND project_id=? AND status='active' AND expires_at>?`, userID, acc.Proj.ID, now())
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	acc.Grants, acc.Urgent = map[string]string{}, map[string]bool{}
+	for rows.Next() {
+		var env, level string
+		var urgent bool
+		rows.Scan(&env, &level, &urgent)
+		if urgent && level == "write" {
+			acc.Urgent[env] = true
+		}
+		if acc.Grants[env] != "write" {
+			acc.Grants[env] = level
+		}
+	}
+	return rows.Err()
 }
 
 func (acc *Access) atLeast(role string) bool { return rank[acc.Role] >= rank[role] }
@@ -465,10 +689,12 @@ func (a *App) envFor(projID, slug string) (*Env, error) {
 
 func (a *App) envExact(projID, slug string) (*Env, error) {
 	var e Env
-	err := a.db.QueryRow(`SELECT id,slug,name,read_role,write_role,position,approval FROM environments WHERE project_id=? AND slug=?`, projID, slug).
+	err := a.db.QueryRow(`SELECT id,slug,name,read_role,write_role,position,approval FROM environments WHERE project_id=? AND slug=? AND deleted_at=0`, projID, slug).
 		Scan(&e.ID, &e.Slug, &e.Name, &e.ReadRole, &e.WriteRole, &e.Position, &e.Approval)
-	if err != nil {
+	if err == sql.ErrNoRows {
 		return nil, errf(404, "environment %q not found", slug)
+	} else if err != nil {
+		return nil, unavailable(err)
 	}
 	return &e, nil
 }
@@ -485,25 +711,44 @@ func (a *App) serviceFor(projID, name string) (string, error) {
 	return id, nil
 }
 
+// sharedOnly is the service id of a token that may read shared variables and nothing else.
+const sharedOnly = "*shared"
+
 func (acc *Access) canRead(e *Env, serviceID string) bool {
 	if acc.Role == "service" {
 		t := acc.Tok
 		if t.EnvID != "" && t.EnvID != e.ID {
 			return false
 		}
-		return t.ServiceID == "" || t.ServiceID == serviceID
+		return t.ServiceID == "" || t.ServiceID == serviceID || (t.ServiceID == sharedOnly && serviceID == "")
 	}
-	return rank[acc.Role] >= rank[e.ReadRole]
+	return rank[acc.Role] >= rank[e.ReadRole] || acc.Grants[e.ID] != ""
 }
 
 // canPropose: where a second person approves every change anyway, any member may ask for one,
 // even in an environment they can't open. They only ever see the values they typed themselves.
 func (acc *Access) canPropose(e *Env) bool {
-	return e.Approval && acc.Role != "service" && rank[acc.Role] >= rank["member"]
+	return acc.needsApproval(e) && acc.Role != "service" && rank[acc.Role] >= rank["member"]
 }
 
+func (acc *Access) needsApproval(e *Env) bool { return acc.Org.needsApproval(e) && !acc.Urgent[e.ID] }
+
+// canManage: nobody changes the rules of an environment that is closed to them, or closes it above their own role.
+func (acc *Access) canManage(e *Env, roles ...string) bool {
+	for _, r := range append(roles, e.ReadRole, e.WriteRole) {
+		if rank[acc.Role] < rank[r] {
+			return false
+		}
+	}
+	return acc.atLeast("admin")
+}
+
+// canWeaken: where changes need a second person, one admin can't switch that off or delete the environment
+// alone. It takes an owner.
+func (acc *Access) canWeaken() bool { return acc.OrgRole == "owner" }
+
 func (acc *Access) canWrite(e *Env) bool {
-	return acc.Role != "service" && rank[acc.Role] >= rank[e.WriteRole]
+	return acc.Role != "service" && (rank[acc.Role] >= rank[e.WriteRole] || acc.Grants[e.ID] == "write")
 }
 
 // ---------- routes ----------
@@ -516,6 +761,7 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/config", a.api(false, a.handleConfig))
 	mux.HandleFunc("POST /api/auth/signup", a.api(false, a.handleSignup))
 	mux.HandleFunc("POST /api/auth/login", a.api(false, a.handleLogin))
+	mux.HandleFunc("POST /api/auth/otp", a.api(false, a.handleOTP))
 	mux.HandleFunc("POST /api/auth/logout", a.api(false, a.handleLogout))
 	mux.HandleFunc("GET /api/me", a.api(true, a.handleMe))
 	mux.HandleFunc("POST /api/me/password", a.api(true, a.handlePassword))
@@ -523,6 +769,10 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/auth/github/callback", a.api(false, a.handleGitHubCallback))
 	mux.HandleFunc("POST /api/auth/cli/start", a.api(false, a.handleCLIStart))
 	mux.HandleFunc("POST /api/auth/cli/poll", a.api(false, a.handleCLIPoll))
+	mux.HandleFunc("GET /api/auth/cli/info", a.api(true, a.handleCLIInfo))
+	mux.HandleFunc("GET /api/me/identities", a.api(true, a.handleIdentities))
+	mux.HandleFunc("POST /api/me/identities/github", a.api(true, a.handleIdentityLink))
+	mux.HandleFunc("DELETE /api/me/identities/{provider}", a.api(true, a.handleIdentityDelete))
 	mux.HandleFunc("POST /api/auth/cli/approve", a.api(true, a.handleCLIApprove))
 	mux.HandleFunc("POST /api/auth/forgot", a.api(false, a.handleForgot))
 	mux.HandleFunc("POST /api/auth/reset", a.api(false, a.handleReset))
@@ -534,14 +784,35 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/invites/{token}", a.api(false, a.handleInviteInfo))
 	mux.HandleFunc("POST /api/invites/{token}/accept", a.api(true, a.handleInviteAccept))
 
-	// orgs
+	// organizations
+	oo := "/api/orgs/{org}"
 	mux.HandleFunc("POST /api/orgs", a.api(true, a.handleOrgCreate))
-	mux.HandleFunc("GET /api/orgs/{org}", a.api(true, a.handleOrgGet))
-	mux.HandleFunc("POST /api/orgs/{org}/invites", a.api(true, a.handleInviteCreate))
-	mux.HandleFunc("DELETE /api/orgs/{org}/invites/{id}", a.api(true, a.handleInviteDelete))
-	mux.HandleFunc("PATCH /api/orgs/{org}/members/{uid}", a.api(true, a.handleMemberUpdate))
-	mux.HandleFunc("DELETE /api/orgs/{org}/members/{uid}", a.api(true, a.handleMemberDelete))
-	mux.HandleFunc("GET /api/orgs/{org}/audit", a.api(true, a.handleAudit))
+	mux.HandleFunc("GET "+oo, a.api(true, a.handleOrgGet))
+	mux.HandleFunc("PATCH "+oo, a.api(true, a.handleOrgUpdate))
+	mux.HandleFunc("DELETE "+oo, a.api(true, a.handleOrgDelete))
+	mux.HandleFunc("POST "+oo+"/invites", a.api(true, a.handleInviteCreate))
+	mux.HandleFunc("DELETE "+oo+"/invites/{id}", a.api(true, a.handleInviteDelete))
+	mux.HandleFunc("PATCH "+oo+"/members/{uid}", a.api(true, a.handleMemberUpdate))
+	mux.HandleFunc("DELETE "+oo+"/members/{uid}", a.api(true, a.handleMemberDelete))
+	mux.HandleFunc("GET "+oo+"/members/{uid}", a.api(true, a.handleMemberGet))
+	mux.HandleFunc("GET "+oo+"/groups", a.api(true, a.handleGroupList))
+	mux.HandleFunc("POST "+oo+"/groups", a.api(true, a.handleGroupCreate))
+	mux.HandleFunc("PATCH "+oo+"/groups/{gid}", a.api(true, a.handleGroupUpdate))
+	mux.HandleFunc("DELETE "+oo+"/groups/{gid}", a.api(true, a.handleGroupDelete))
+	mux.HandleFunc("GET "+oo+"/access", a.api(true, a.handleAccessReport))
+	mux.HandleFunc("GET "+oo+"/tokens", a.api(true, a.handleOrgTokens))
+	mux.HandleFunc("DELETE "+oo+"/tokens/{id}", a.api(true, a.handleOrgTokenDelete))
+	mux.HandleFunc("GET "+oo+"/inbox", a.api(true, a.handleInbox))
+	mux.HandleFunc("GET "+oo+"/grants", a.api(true, a.handleGrantList))
+	mux.HandleFunc("POST "+oo+"/grants/{id}/{verb}", a.api(true, a.handleGrantDecide))
+	mux.HandleFunc("GET "+oo+"/audit", a.api(true, a.handleAudit))
+	mux.HandleFunc("GET "+oo+"/audit/verify", a.api(true, a.handleAuditVerify))
+	mux.HandleFunc("GET "+oo+"/policy", a.api(true, a.handlePolicyGet))
+	mux.HandleFunc("PUT "+oo+"/policy", a.api(true, a.handlePolicyPut))
+	mux.HandleFunc("GET "+oo+"/hooks", a.api(true, a.handleOrgHookList))
+	mux.HandleFunc("POST "+oo+"/hooks", a.api(true, a.handleOrgHookCreate))
+	mux.HandleFunc("POST "+oo+"/hooks/{id}/test", a.api(true, a.handleOrgHookTest))
+	mux.HandleFunc("DELETE "+oo+"/hooks/{id}", a.api(true, a.handleOrgHookDelete))
 
 	// projects
 	pp := "/api/orgs/{org}/projects"
@@ -550,6 +821,9 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("GET "+pp+"/{proj}", a.api(true, a.handleProjectGet))
 	mux.HandleFunc("PATCH "+pp+"/{proj}", a.api(true, a.handleProjectUpdate))
 	mux.HandleFunc("DELETE "+pp+"/{proj}", a.api(true, a.handleProjectDelete))
+	mux.HandleFunc("GET "+pp+"/{proj}/access", a.api(true, a.handleProjectAccess))
+	mux.HandleFunc("PUT "+pp+"/{proj}/access", a.api(true, a.handleProjectAccessPut))
+	mux.HandleFunc("POST "+pp+"/{proj}/grants", a.api(true, a.handleGrantRequest))
 	mux.HandleFunc("POST "+pp+"/{proj}/services", a.api(true, a.handleServiceCreate))
 	mux.HandleFunc("PATCH "+pp+"/{proj}/services/{svc}", a.api(true, a.handleServiceUpdate))
 	mux.HandleFunc("DELETE "+pp+"/{proj}/services/{svc}", a.api(true, a.handleServiceDelete))
@@ -583,6 +857,7 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("GET "+pp+"/{proj}/secrets/history", a.api(true, a.handleSecretsHistory))
 	mux.HandleFunc("POST "+pp+"/{proj}/secrets/rollback", a.api(true, a.handleSecretsRollback))
 	mux.HandleFunc("GET "+pp+"/{proj}/secrets/drift", a.api(true, a.handleSecretsDrift))
+	mux.HandleFunc("PATCH "+pp+"/{proj}/secrets/meta", a.api(true, a.handleSecretsMeta))
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, errNotFound) })
 
@@ -591,7 +866,20 @@ func (a *App) routes(ui fs.FS) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		static.ServeHTTP(w, r)
 	})
-	return secureHeaders(mux)
+	return secureHeaders(sameSite(mux))
+}
+
+// sameSite refuses writes that another website makes a visitor's browser send, cookie or not.
+// Command line tools send neither Origin nor Sec-Fetch-Site and are unaffected.
+func sameSite(next http.Handler) http.Handler {
+	guard := http.NewCrossOriginProtection()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if guard.Check(r) != nil {
+			writeErr(w, errf(403, "this request came from another website"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func secureHeaders(next http.Handler) http.Handler {

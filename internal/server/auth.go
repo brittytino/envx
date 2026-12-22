@@ -17,10 +17,20 @@ import (
 
 const minPassword = 10
 
+// Hashing takes 19 MiB each time, so only a few run at once: a crowd of login attempts waits its turn instead of
+// using up the server's memory.
+var hashing = make(chan struct{}, 4)
+
+func argon(pw string, salt []byte) []byte {
+	hashing <- struct{}{}
+	defer func() { <-hashing }()
+	return argon2.IDKey([]byte(pw), salt, 2, 19*1024, 1, 32)
+}
+
 func hashPassword(pw string) string {
 	salt := make([]byte, 16)
 	rand.Read(salt)
-	h := argon2.IDKey([]byte(pw), salt, 2, 19*1024, 1, 32)
+	h := argon(pw, salt)
 	e := base64.RawStdEncoding
 	return "argon2id$" + e.EncodeToString(salt) + "$" + e.EncodeToString(h)
 }
@@ -30,6 +40,9 @@ var dummyHash = hashPassword("envx-dummy-password")
 func checkPassword(stored, pw string) bool {
 	parts := strings.Split(stored, "$")
 	if len(parts) != 3 || parts[0] != "argon2id" {
+		if stored != dummyHash {
+			checkPassword(dummyHash, pw) // take as long as for anybody else
+		}
 		return false
 	}
 	e := base64.RawStdEncoding
@@ -38,7 +51,7 @@ func checkPassword(stored, pw string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	got := argon2.IDKey([]byte(pw), salt, 2, 19*1024, 1, 32)
+	got := argon(pw, salt)
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
@@ -51,7 +64,7 @@ func (a *App) userCount() int {
 func (a *App) handleConfig(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	writeJSON(w, 200, map[string]any{
 		"name": brand.Name, "version": brand.Version,
-		"first_run": a.userCount() == 0, "signup": a.cfg.Signup,
+		"first_run": a.userCount() == 0, "signup": a.signupMode(),
 		"github": a.githubEnabled(), "email": a.emailEnabled(),
 		"setup_code": a.userCount() == 0 && a.cfg.SetupCode != "",
 	})
@@ -68,17 +81,25 @@ type authReq struct {
 	OTP      string `json:"otp"` // 2FA or recovery code
 }
 
-func (a *App) startSession(w http.ResponseWriter, userID, client, device string) (token string, err error) {
-	kind, name, ttl := "session", "web", int64(30*24*3600)
+// signIn describes how somebody proved who they are.
+type signIn struct {
+	method string // password | github | sso
+	mfa    bool
+}
+
+const (
+	webTTL = int64(30 * 24 * 3600)
+	cliTTL = int64(180 * 24 * 3600)
+)
+
+func (a *App) startSession(w http.ResponseWriter, userID, client, device string, how signIn) (token string, err error) {
+	kind, name, ttl := "session", "web", webTTL
 	if client == "cli" {
-		kind, name, ttl = "cli", device, int64(180*24*3600)
-		if name == "" {
-			name = "cli"
-		}
+		kind, name, ttl = "cli", orDefault(clip(device, 64), "cli"), cliTTL
 	}
 	token = newToken("envx" + kind[:1])
-	_, err = a.db.Exec(`INSERT INTO tokens(id,hash,kind,name,user_id,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)`,
-		newID(), hashToken(token), kind, name, userID, userID, now(), now()+ttl)
+	_, err = a.db.Exec(`INSERT INTO tokens(id,hash,kind,name,user_id,created_by,created_at,expires_at,method,mfa) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		newID(), hashToken(token), kind, name, userID, userID, now(), now()+ttl, how.method, how.mfa)
 	if err != nil {
 		return "", err
 	}
@@ -97,7 +118,7 @@ func (a *App) handleSignup(w http.ResponseWriter, r *http.Request, p *Principal)
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if !a.rl.allow("signup:"+p.IP, 10, time.Hour) {
+	if !a.rl.allow("signup:"+ipKey(p.IP), 10, time.Hour) {
 		return errf(429, "too many attempts, try again later")
 	}
 	addr, err := mail.ParseAddress(strings.TrimSpace(in.Email))
@@ -110,39 +131,35 @@ func (a *App) handleSignup(w http.ResponseWriter, r *http.Request, p *Principal)
 	}
 
 	// who may sign up?
-	var inv struct{ id, orgID, role string }
+	var inv *invite
 	first := a.userCount() == 0
-	if first && !a.setupCodeOK(in.Invite) {
-		return errf(403, "enter the setup code for this server")
-	}
-	if !first {
-		if in.Invite != "" {
-			var invEmail string
-			var exp int64
-			err := a.db.QueryRow(`SELECT id,org_id,email,role,expires_at FROM invites WHERE token_hash=?`, hashToken(in.Invite)).
-				Scan(&inv.id, &inv.orgID, &invEmail, &inv.role, &exp)
-			if err != nil || exp < now() {
-				return errf(400, "this invite is invalid or has expired")
-			}
-			if !strings.EqualFold(invEmail, email) {
-				return errf(400, "this invite was issued for a different email address")
-			}
-		} else if a.cfg.Signup != "open" {
-			return errf(403, "sign-up is invite-only; ask an admin for an invite link")
+	switch {
+	case first:
+		if !a.setupCodeOK(in.Invite) {
+			return errf(403, "enter the setup code for this server")
 		}
+	case in.Invite != "":
+		if inv, err = a.findInvite(in.Invite); err != nil {
+			return err
+		}
+		if !strings.EqualFold(inv.Email, email) {
+			return errf(400, "this invite was issued for a different email address")
+		}
+	case a.signupMode() != "open":
+		return errf(403, "sign-up is invite-only; ask an admin for an invite link")
 	}
 
-	name := strings.TrimSpace(in.Name)
+	name := clip(in.Name, 80)
 	if name == "" {
 		name = strings.Split(email, "@")[0]
 	}
-	uid := newID()
+	uid, pw := newID(), hashPassword(in.Password) // before the transaction, which blocks other writers
 	tx, err := a.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO users(id,email,name,pw_hash,created_at) VALUES(?,?,?,?,?)`, uid, email, name, hashPassword(in.Password), now()); err != nil {
+	if _, err := tx.Exec(`INSERT INTO users(id,email,name,pw_hash,created_at,server_admin) VALUES(?,?,?,?,?,?)`, uid, email, name, pw, now(), first); err != nil {
 		if isUnique(err) {
 			return errf(409, "an account with this email already exists")
 		}
@@ -152,20 +169,24 @@ func (a *App) handleSignup(w http.ResponseWriter, r *http.Request, p *Principal)
 	if _, err := createOrg(tx, uid, name+"'s workspace", slugify(strings.Split(email, "@")[0]), true); err != nil {
 		return err
 	}
-	if inv.id != "" {
-		if _, err := tx.Exec(`INSERT INTO members(org_id,user_id,role,created_at) VALUES(?,?,?,?)`, inv.orgID, uid, inv.role, now()); err != nil {
+	joined := false
+	if inv != nil {
+		if joined, err = inv.join(tx, uid); err != nil {
 			return err
 		}
-		tx.Exec(`DELETE FROM invites WHERE id=?`, inv.id)
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	tok, err := a.startSession(w, uid, in.Client, in.Device)
+	tok, err := a.startSession(w, uid, in.Client, in.Device, signIn{method: "password"})
 	if err != nil {
 		return err
 	}
-	a.audit(&Principal{User: &User{Email: email}, IP: p.IP}, "", "", "user.signup", email, "")
+	u := &User{ID: uid, Email: email, Name: name}
+	a.auditUser(p, u, "user.signup", email, "password")
+	if joined {
+		a.auditJoin(p, inv, u)
+	}
 	writeJSON(w, 201, map[string]any{"user": User2{uid, email, name}, "token": tok})
 	return nil
 }
@@ -203,7 +224,9 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request, p *Principal) 
 		return err
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	if !a.rl.allow("login:"+p.IP, 30, 10*time.Minute) || !a.rl.allow("login:"+email, 10, 10*time.Minute) {
+	// The tight limit counts one network and one account together, so a stranger can't lock somebody out.
+	ip := ipKey(p.IP)
+	if !a.rl.allow("login:"+ip, 60, 10*time.Minute) || !a.rl.allow("login:"+email+"|"+ip, 10, 10*time.Minute) || !a.rl.allow("login:"+email, 100, 10*time.Minute) {
 		return errf(429, "too many login attempts, try again in a few minutes")
 	}
 	var u User2
@@ -213,22 +236,32 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request, p *Principal) 
 		checkPassword(dummyHash, in.Password) // equalize timing
 		return errf(401, "incorrect email or password")
 	}
+	who := &User{ID: u.ID, Email: u.Email, Name: u.Name}
 	if !checkPassword(hash, in.Password) {
+		a.auditUser(p, who, "user.login.failed", u.Email, "wrong password")
 		return errf(401, "incorrect email or password")
 	}
-	if need, ok := a.check2FA(u.ID, in.OTP); need && !ok {
+	if a.isDisabled(u.ID) {
+		return errf(403, "this account is turned off; ask the server administrator")
+	}
+	need, ok := a.check2FA(u.ID, in.OTP)
+	if need && !ok {
 		msg := "enter the 6-digit code from your authenticator app"
 		if in.OTP != "" {
 			msg = "that code is not valid"
+			a.auditUser(p, who, "user.login.failed", u.Email, "wrong two-factor code")
+			if !a.rl.allow("2fa:"+u.ID, 20, time.Hour) {
+				return errf(429, "too many wrong codes, try again in an hour")
+			}
 		}
 		writeJSON(w, 401, map[string]any{"error": msg, "otp_required": true})
 		return nil
 	}
-	tok, err := a.startSession(w, u.ID, in.Client, in.Device)
+	tok, err := a.startSession(w, u.ID, in.Client, in.Device, signIn{"password", need})
 	if err != nil {
 		return err
 	}
-	a.audit(&Principal{User: &User{Email: u.Email}, IP: p.IP}, "", "", "user.login", u.Email, in.Client)
+	a.auditUser(p, who, "user.login", u.Email, strings.TrimSpace("password "+in.Client))
 	writeJSON(w, 200, map[string]any{"user": u, "token": tok})
 	return nil
 }
@@ -258,7 +291,8 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request, p *Principal) err
 		rows.Scan(&slug, &name, &personal, &role)
 		orgs = append(orgs, map[string]any{"slug": slug, "name": name, "personal": personal, "role": role})
 	}
-	writeJSON(w, 200, map[string]any{"user": User2{p.User.ID, p.User.Email, p.User.Name}, "orgs": orgs, "two_factor": a.has2FA(p.User.ID)})
+	writeJSON(w, 200, map[string]any{"user": User2{p.User.ID, p.User.Email, p.User.Name}, "orgs": orgs, "two_factor": a.has2FA(p.User.ID),
+		"server_admin": p.User.ServerAdmin, "session": map[string]any{"method": p.Tok.Method, "mfa": p.Tok.MFA}})
 	return nil
 }
 
@@ -275,7 +309,14 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request, p *Principa
 	}
 	var hash string
 	a.db.QueryRow(`SELECT pw_hash FROM users WHERE id=?`, p.User.ID).Scan(&hash)
-	if hash != noPassword && !checkPassword(hash, in.Current) {
+	if !a.rl.allow("password:"+p.User.ID, 10, 10*time.Minute) {
+		return errf(429, "too many attempts, try again in a few minutes")
+	}
+	if hash == noPassword { // nothing to check against, so ask for a fresh sign-in instead
+		if err := recentSignIn(p); err != nil {
+			return err
+		}
+	} else if !checkPassword(hash, in.Current) {
 		return errf(400, "current password is incorrect")
 	}
 	if len(in.New) < minPassword {
@@ -284,45 +325,8 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request, p *Principa
 	a.db.Exec(`UPDATE users SET pw_hash=? WHERE id=?`, hashPassword(in.New), p.User.ID)
 	// sign out everywhere else
 	a.db.Exec(`DELETE FROM tokens WHERE user_id=? AND id<>?`, p.User.ID, p.Tok.ID)
+	a.db.Exec(`DELETE FROM resets WHERE user_id=?`, p.User.ID)
+	a.auditUser(p, p.User, "user.password.change", p.User.Email, "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
-	return nil
-}
-
-// ---------- invites ----------
-
-func (a *App) handleInviteInfo(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	var org, email, role string
-	var exp int64
-	err := a.db.QueryRow(`SELECT o.name,i.email,i.role,i.expires_at FROM invites i JOIN orgs o ON o.id=i.org_id WHERE i.token_hash=?`,
-		hashToken(r.PathValue("token"))).Scan(&org, &email, &role, &exp)
-	if err != nil || exp < now() {
-		return errf(404, "this invite is invalid or has expired")
-	}
-	var exists int
-	a.db.QueryRow(`SELECT COUNT(*) FROM users WHERE email=?`, email).Scan(&exists)
-	writeJSON(w, 200, map[string]any{"org": org, "email": email, "role": role, "has_account": exists > 0})
-	return nil
-}
-
-func (a *App) handleInviteAccept(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	if p.User == nil {
-		return errForbidden
-	}
-	var id, orgID, email, role, slug string
-	var exp int64
-	err := a.db.QueryRow(`SELECT i.id,i.org_id,i.email,i.role,i.expires_at,o.slug FROM invites i JOIN orgs o ON o.id=i.org_id WHERE i.token_hash=?`,
-		hashToken(r.PathValue("token"))).Scan(&id, &orgID, &email, &role, &exp, &slug)
-	if err != nil || exp < now() {
-		return errf(404, "this invite is invalid or has expired")
-	}
-	if !strings.EqualFold(email, p.User.Email) {
-		return errf(403, "this invite was issued for %s", email)
-	}
-	if _, err := a.db.Exec(`INSERT OR IGNORE INTO members(org_id,user_id,role,created_at) VALUES(?,?,?,?)`, orgID, p.User.ID, role, now()); err != nil {
-		return err
-	}
-	a.db.Exec(`DELETE FROM invites WHERE id=?`, id)
-	a.audit(p, orgID, "", "member.join", p.User.Email, role)
-	writeJSON(w, 200, map[string]string{"org": slug})
 	return nil
 }

@@ -29,7 +29,7 @@ func (a *App) setupCodeOK(code string) bool {
 // janitor removes expired credentials.
 func (a *App) janitor() {
 	for {
-		a.db.Exec(`DELETE FROM tokens WHERE expires_at<>0 AND expires_at<?`, now())
+		a.db.Exec(`DELETE FROM tokens WHERE expires_at<>0 AND expires_at<? AND (kind<>'service' OR expires_at<?)`, now(), now()-30*86400) // expired service tokens stay listed for a month
 		a.db.Exec(`DELETE FROM invites WHERE expires_at<?`, now())
 		a.db.Exec(`DELETE FROM resets WHERE expires_at<?`, now())
 		time.Sleep(time.Hour)
@@ -108,8 +108,8 @@ func (a *App) check2FA(uid, code string) (need, ok bool) {
 }
 
 func (a *App) handle2FASetup(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	if p.User == nil {
-		return errForbidden
+	if err := browserOnly(p); err != nil {
+		return err
 	}
 	if a.has2FA(p.User.ID) {
 		return errf(400, "two-factor authentication is already on")
@@ -164,7 +164,8 @@ func (a *App) handle2FAEnable(w http.ResponseWriter, r *http.Request, p *Princip
 	if _, err := a.db.Exec(`UPDATE users SET totp_enabled=1,totp_last=?,recovery_codes=? WHERE id=?`, step, string(b), p.User.ID); err != nil {
 		return err
 	}
-	a.audit(p, "", "", "user.2fa.enable", p.User.Email, "")
+	a.db.Exec(`UPDATE tokens SET mfa=1 WHERE id=?`, p.Tok.ID) // this session just proved it has the second factor
+	a.auditUser(p, p.User, "user.2fa.enable", p.User.Email, "")
 	writeJSON(w, 200, map[string]any{"recovery_codes": plain})
 	return nil
 }
@@ -184,7 +185,8 @@ func (a *App) handle2FADisable(w http.ResponseWriter, r *http.Request, p *Princi
 		return errf(400, "that code is not valid")
 	}
 	a.clear2FA(p.User.ID)
-	a.audit(p, "", "", "user.2fa.disable", p.User.Email, "")
+	a.db.Exec(`UPDATE tokens SET mfa=0 WHERE user_id=?`, p.User.ID)
+	a.auditUser(p, p.User, "user.2fa.disable", p.User.Email, "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }
@@ -200,17 +202,17 @@ func (a *App) handleSessions(w http.ResponseWriter, r *http.Request, p *Principa
 	if p.User == nil {
 		return errForbidden
 	}
-	rows, err := a.db.Query(`SELECT id,kind,name,created_at,last_used FROM tokens WHERE user_id=? AND expires_at>? ORDER BY last_used DESC, created_at DESC`, p.User.ID, now())
+	rows, err := a.db.Query(`SELECT id,kind,name,method,last_ip,created_at,last_used FROM tokens WHERE user_id=? AND expires_at>? ORDER BY last_used DESC, created_at DESC`, p.User.ID, now())
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
-		var id, kind, name string
+		var id, kind, name, method, ip string
 		var c, l int64
-		rows.Scan(&id, &kind, &name, &c, &l)
-		out = append(out, map[string]any{"id": id, "kind": kind, "name": name, "created_at": c, "last_used": l, "current": id == p.Tok.ID})
+		rows.Scan(&id, &kind, &name, &method, &ip, &c, &l)
+		out = append(out, map[string]any{"id": id, "kind": kind, "name": name, "method": method, "ip": ip, "created_at": c, "last_used": l, "current": id == p.Tok.ID})
 	}
 	writeJSON(w, 200, map[string]any{"sessions": out})
 	return nil
@@ -220,7 +222,11 @@ func (a *App) handleSessionDelete(w http.ResponseWriter, r *http.Request, p *Pri
 	if p.User == nil {
 		return errForbidden
 	}
-	a.db.Exec(`DELETE FROM tokens WHERE id=? AND user_id=?`, r.PathValue("id"), p.User.ID)
+	var name string
+	if a.db.QueryRow(`DELETE FROM tokens WHERE id=? AND user_id=? RETURNING name`, r.PathValue("id"), p.User.ID).Scan(&name) != nil {
+		return errNotFound
+	}
+	a.auditUser(p, p.User, "user.session.end", p.User.Email, name)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }
@@ -236,7 +242,7 @@ func (a *App) handleForgot(w http.ResponseWriter, r *http.Request, p *Principal)
 		return err
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
-	if !a.rl.allow("forgot:"+p.IP, 10, time.Hour) || !a.rl.allow("forgot:"+email, 3, time.Hour) {
+	if !a.rl.allow("forgot:"+ipKey(p.IP), 10, time.Hour) || !a.rl.allow("forgot:"+email, 3, time.Hour) {
 		return errf(429, "too many requests, try again later")
 	}
 	go func() { // in the background so timing doesn't reveal whether the account exists
@@ -272,8 +278,9 @@ func (a *App) handleReset(w http.ResponseWriter, r *http.Request, p *Principal) 
 	if err := a.setPassword(uid, in.Password); err != nil {
 		return err
 	}
+	a.db.Exec(`UPDATE users SET email_verified=1 WHERE id=?`, uid) // the link only went to their mailbox
 	a.db.QueryRow(`SELECT email FROM users WHERE id=?`, uid).Scan(&email)
-	a.audit(p, "", "", "user.password.reset", email, "")
+	a.auditUser(p, &User{ID: uid, Email: email}, "user.password.reset", email, "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }
@@ -307,6 +314,8 @@ func (a *App) mailInvite(to, org, from, tok string) bool {
 	}()
 	return true
 }
+
+func (a *App) mailFailed(err error) { log.Printf("mail: %v", err) }
 
 func (a *App) sendMail(to, subject, body string) error {
 	u, err := url.Parse(a.cfg.SMTPURL)

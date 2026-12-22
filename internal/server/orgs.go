@@ -2,21 +2,20 @@ package server
 
 import (
 	"net/http"
-	"net/mail"
-	"strconv"
-	"strings"
-	"time"
 )
 
 func (a *App) handleOrgCreate(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	if p.User == nil {
 		return errForbidden
 	}
+	if b, ok, _ := a.setting("org_create"); ok && string(b) == "admin" && !p.User.ServerAdmin {
+		return errf(403, "only the server administrator can create organizations here")
+	}
 	var in struct{ Name, Slug string }
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	in.Name = strings.TrimSpace(in.Name)
+	in.Name = clip(in.Name, 80)
 	if in.Name == "" {
 		return errf(400, "name is required")
 	}
@@ -33,9 +32,14 @@ func (a *App) handleOrgCreate(w http.ResponseWriter, r *http.Request, p *Princip
 	if err != nil {
 		return err
 	}
+	var id string
+	if err := tx.QueryRow(`SELECT id FROM orgs WHERE slug=?`, got).Scan(&id); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	a.audit(p, id, "", "org.create", got, in.Name)
 	writeJSON(w, 201, map[string]string{"slug": got, "name": in.Name})
 	return nil
 }
@@ -45,185 +49,115 @@ func (a *App) handleOrgGet(w http.ResponseWriter, r *http.Request, p *Principal)
 	if err != nil {
 		return err
 	}
-	members := []map[string]any{}
-	rows, err := a.db.Query(`SELECT u.id,u.email,u.name,m.role FROM members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? ORDER BY m.created_at`, org.ID)
+	admin := rank[role] >= rank["admin"]
+	people, err := a.people(org)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var id, email, name, rl string
-		rows.Scan(&id, &email, &name, &rl)
-		members = append(members, map[string]any{"id": id, "email": email, "name": name, "role": rl})
+	members := []map[string]any{}
+	for _, m := range people {
+		if role == "guest" && m.ID != p.User.ID { // guests don't get the staff list
+			continue
+		}
+		row := map[string]any{"id": m.ID, "email": m.Email, "name": m.Name, "role": m.Role}
+		if admin {
+			row["joined_at"], row["last_active"], row["two_factor"], row["sign_in"], row["groups"], row["tokens"], row["disabled"], row["invited_by"] =
+				m.Joined, m.LastActive, m.TwoFactor, m.SignIn, m.Groups, m.Tokens, m.Disabled, m.InvitedBy
+		}
+		members = append(members, row)
 	}
-	rows.Close()
 	invites := []map[string]any{}
-	if rank[role] >= rank["admin"] {
-		rows, err := a.db.Query(`SELECT id,email,role,expires_at FROM invites WHERE org_id=? ORDER BY created_at DESC`, org.ID)
+	if admin {
+		rows, err := a.db.Query(`SELECT i.id,i.email,i.role,i.expires_at,i.emailed,COALESCE(u.email,'') FROM invites i LEFT JOIN users u ON u.id=i.invited_by WHERE i.org_id=? AND i.expires_at>? ORDER BY i.created_at DESC`, org.ID, now())
 		if err != nil {
 			return err
 		}
+		defer rows.Close()
 		for rows.Next() {
-			var id, email, rl string
+			var id, email, rl, by string
 			var exp int64
-			rows.Scan(&id, &email, &rl, &exp)
-			invites = append(invites, map[string]any{"id": id, "email": email, "role": rl, "expires_at": exp})
+			var mailed bool
+			if err := rows.Scan(&id, &email, &rl, &exp, &mailed, &by); err != nil {
+				return err
+			}
+			invites = append(invites, map[string]any{"id": id, "email": email, "role": rl, "expires_at": exp, "emailed": mailed, "invited_by": by})
 		}
-		rows.Close()
 	}
-	writeJSON(w, 200, map[string]any{"org": map[string]any{"slug": org.Slug, "name": org.Name, "personal": org.Personal}, "role": role, "members": members, "invites": invites})
+	writeJSON(w, 200, map[string]any{
+		"org":  map[string]any{"slug": org.Slug, "name": org.Name, "personal": org.Personal},
+		"role": role, "members": members, "invites": invites,
+		"can_create_projects": rank[role] >= rank[orDefault(org.Policy.ProjectCreate, "member")],
+	})
 	return nil
 }
 
-func (a *App) handleInviteCreate(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	org, role, err := a.orgFor(p, r.PathValue("org"))
+func (a *App) handleOrgUpdate(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	org, _, err := a.orgAdmin(p, r)
 	if err != nil {
 		return err
 	}
-	if rank[role] < rank["admin"] {
-		return errForbidden
-	}
-	if org.Personal {
-		return errf(400, "personal workspaces can't have members; create an organization first")
-	}
-	var in struct{ Email, Role string }
+	var in struct{ Name string }
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
-	if in.Role == "" {
-		in.Role = "member"
+	if in.Name = clip(in.Name, 80); in.Name == "" {
+		return errf(400, "name is required")
 	}
-	if _, err := mail.ParseAddress(in.Email); err != nil || !validRole(in.Role) || strings.ContainsAny(in.Email, "<>\r\n") {
-		return errf(400, "valid email and role required")
-	}
-	if in.Role == "owner" && role != "owner" {
-		return errForbidden
-	}
-	tok := newToken("envxi")
-	a.db.Exec(`DELETE FROM invites WHERE org_id=? AND email=?`, org.ID, in.Email)
-	_, err = a.db.Exec(`INSERT INTO invites(id,org_id,email,role,token_hash,invited_by,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		newID(), org.ID, in.Email, in.Role, hashToken(tok), p.User.ID, now()+int64((7*24*time.Hour).Seconds()), now())
-	if err != nil {
+	// The short name stays: it is part of links and of every repository's .envx.json.
+	if _, err := a.db.Exec(`UPDATE orgs SET name=? WHERE id=?`, in.Name, org.ID); err != nil {
 		return err
 	}
-	a.audit(p, org.ID, "", "member.invite", in.Email, in.Role)
-	emailed := a.mailInvite(in.Email, org.Name, p.User.Name, tok)
-	base := a.cfg.PublicURL
-	if base == "" {
-		base = "http://" + r.Host
+	if in.Name != org.Name {
+		a.audit(p, org.ID, "", "org.rename", org.Slug, org.Name+" → "+in.Name)
 	}
-	writeJSON(w, 201, map[string]any{"link": base + "/#/join/" + tok, "email": in.Email, "role": in.Role, "emailed": emailed})
+	writeJSON(w, 200, map[string]string{"slug": org.Slug, "name": in.Name})
 	return nil
 }
 
-func (a *App) handleInviteDelete(w http.ResponseWriter, r *http.Request, p *Principal) error {
+// handleOrgDelete removes an organization for good. Its projects have to be moved to the trash first, so nobody
+// loses live variables to one click.
+func (a *App) handleOrgDelete(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	org, role, err := a.orgFor(p, r.PathValue("org"))
 	if err != nil {
 		return err
 	}
-	if rank[role] < rank["admin"] {
+	if role != "owner" || org.Personal {
 		return errForbidden
 	}
-	a.db.Exec(`DELETE FROM invites WHERE id=? AND org_id=?`, r.PathValue("id"), org.ID)
-	writeJSON(w, 200, map[string]bool{"ok": true})
-	return nil
-}
-
-func (a *App) ownerCount(orgID string) int {
-	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM members WHERE org_id=? AND role='owner'`, orgID).Scan(&n)
-	return n
-}
-
-func (a *App) handleMemberUpdate(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	org, role, err := a.orgFor(p, r.PathValue("org"))
-	if err != nil {
-		return err
-	}
-	if rank[role] < rank["admin"] {
-		return errForbidden
-	}
-	var in struct{ Role string }
+	var in struct{ Confirm string }
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if !validRole(in.Role) {
-		return errf(400, "invalid role")
+	if in.Confirm != org.Slug {
+		return errf(400, "type %q to confirm", org.Slug)
 	}
-	uid := r.PathValue("uid")
-	var cur, email string
-	if a.db.QueryRow(`SELECT m.role,u.email FROM members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.user_id=?`, org.ID, uid).Scan(&cur, &email) != nil {
-		return errNotFound
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
 	}
-	if (cur == "owner" || in.Role == "owner") && role != "owner" {
-		return errForbidden
+	defer tx.Rollback()
+	var live int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM projects WHERE org_id=? AND deleted_at=0`, org.ID).Scan(&live); err != nil {
+		return err
 	}
-	if cur == "owner" && in.Role != "owner" && a.ownerCount(org.ID) <= 1 {
-		return errf(400, "an organization needs at least one owner")
+	if live > 0 {
+		return errf(409, "delete its %d project(s) first", live)
 	}
-	a.db.Exec(`UPDATE members SET role=? WHERE org_id=? AND user_id=?`, in.Role, org.ID, uid)
-	a.audit(p, org.ID, "", "member.role", email, cur+" → "+in.Role)
+	for _, q := range []string{
+		`DELETE FROM secret_versions WHERE project_id IN (SELECT id FROM projects WHERE org_id=?)`,
+		`DELETE FROM tokens WHERE project_id IN (SELECT id FROM projects WHERE org_id=?)`,
+		`DELETE FROM reads WHERE env_id IN (SELECT e.id FROM environments e JOIN projects p ON p.id=e.project_id WHERE p.org_id=?)`,
+		`DELETE FROM usage_daily WHERE org_id=?`,
+		`DELETE FROM orgs WHERE id=?`,
+	} {
+		if _, err := tx.Exec(q, org.ID); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.audit(p, "", "", "org.delete", org.Slug, org.Name) // the organization's own log can't be opened any more
 	writeJSON(w, 200, map[string]bool{"ok": true})
-	return nil
-}
-
-func (a *App) handleMemberDelete(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	org, role, err := a.orgFor(p, r.PathValue("org"))
-	if err != nil {
-		return err
-	}
-	uid := r.PathValue("uid")
-	self := uid == p.User.ID
-	if !self && rank[role] < rank["admin"] {
-		return errForbidden
-	}
-	var cur, email string
-	if a.db.QueryRow(`SELECT m.role,u.email FROM members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.user_id=?`, org.ID, uid).Scan(&cur, &email) != nil {
-		return errNotFound
-	}
-	if cur == "owner" && !self && role != "owner" {
-		return errForbidden
-	}
-	if cur == "owner" && a.ownerCount(org.ID) <= 1 {
-		return errf(400, "an organization needs at least one owner")
-	}
-	if org.Personal {
-		return errf(400, "you can't leave your personal workspace")
-	}
-	a.db.Exec(`DELETE FROM members WHERE org_id=? AND user_id=?`, org.ID, uid)
-	a.audit(p, org.ID, "", "member.remove", email, "")
-	writeJSON(w, 200, map[string]bool{"ok": true})
-	return nil
-}
-
-func (a *App) handleAudit(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	org, role, err := a.orgFor(p, r.PathValue("org"))
-	if err != nil {
-		return err
-	}
-	if rank[role] < rank["admin"] {
-		return errForbidden
-	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 500 {
-		limit = 100
-	}
-	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	if before == 0 {
-		before = 1 << 62
-	}
-	rows, err := a.db.Query(`SELECT a.id,a.actor,a.action,a.target,a.detail,a.ip,a.at,COALESCE(p.slug,'') FROM audit a LEFT JOIN projects p ON p.id=a.project_id WHERE a.org_id=? AND a.id<? ORDER BY a.id DESC LIMIT ?`, org.ID, before, limit)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	out := []map[string]any{}
-	for rows.Next() {
-		var id, at int64
-		var actor, action, target, detail, ip, proj string
-		rows.Scan(&id, &actor, &action, &target, &detail, &ip, &at, &proj)
-		out = append(out, map[string]any{"id": id, "actor": actor, "action": action, "target": target, "detail": detail, "ip": ip, "at": at, "project": proj})
-	}
-	writeJSON(w, 200, map[string]any{"events": out})
 	return nil
 }

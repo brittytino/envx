@@ -1,10 +1,11 @@
 package server
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
+	"path"
 	"strings"
-	"time"
 )
 
 type svcIn struct {
@@ -12,13 +13,27 @@ type svcIn struct {
 	Path string `json:"path"`
 }
 
-func cleanPath(p string) string {
+// cleanPath keeps a service's folder inside the repository: `envx pull --all` writes files there.
+func cleanPath(p string) (string, error) {
 	p = strings.Trim(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/"), "/")
 	p = strings.TrimPrefix(p, "./")
-	if p == "." {
-		return ""
+	if p == "." || p == "" {
+		return "", nil
 	}
-	return p
+	if len(p) > 200 || path.Clean(p) != p || strings.HasPrefix(p, "..") || strings.Contains(p, ":") || clip(p, 200) != p {
+		return "", errf(400, "%q is not a folder inside the repository", clip(p, 80))
+	}
+	return p, nil
+}
+
+// checkService validates a new service's name and folder.
+func checkService(in svcIn) (name, dir string, err error) {
+	name = slugify(in.Name)
+	if name == "" || name == "shared" {
+		return "", "", errf(400, "choose another service name than %q", clip(in.Name, 60))
+	}
+	dir, err = cleanPath(in.Path)
+	return name, dir, err
 }
 
 func (a *App) handleProjectList(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -26,20 +41,31 @@ func (a *App) handleProjectList(w http.ResponseWriter, r *http.Request, p *Princ
 	if err != nil {
 		return err
 	}
-	rows, err := a.db.Query(`SELECT p.slug,p.name,p.repo_url,
+	given, err := a.givenRoles(org.ID, p.User.ID)
+	if err != nil {
+		return err
+	}
+	rows, err := a.db.Query(`SELECT p.id,p.slug,p.name,p.repo_url,p.restricted,
 	  (SELECT COUNT(*) FROM services s WHERE s.project_id=p.id),
-	  (SELECT COUNT(*) FROM secrets x WHERE x.project_id=p.id)
-	  FROM projects p WHERE p.org_id=? ORDER BY p.name`, org.ID)
+	  (SELECT COUNT(*) FROM secrets x JOIN environments e ON e.id=x.env_id WHERE x.project_id=p.id AND e.deleted_at=0)
+	  FROM projects p WHERE p.org_id=? AND p.deleted_at=0 ORDER BY p.name`, org.ID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	out := []map[string]any{}
 	for rows.Next() {
-		var slug, name, repo string
+		var id, slug, name, repo string
+		var restricted bool
 		var ns, nk int
-		rows.Scan(&slug, &name, &repo, &ns, &nk)
-		out = append(out, map[string]any{"slug": slug, "name": name, "repo_url": repo, "services": ns, "variables": nk})
+		if err := rows.Scan(&id, &slug, &name, &repo, &restricted, &ns, &nk); err != nil {
+			return err
+		}
+		mine := effectiveRole(role, restricted, given[id])
+		if mine == "" {
+			continue
+		}
+		out = append(out, map[string]any{"slug": slug, "name": name, "repo_url": repo, "restricted": restricted, "role": mine, "services": ns, "variables": nk})
 	}
 	writeJSON(w, 200, map[string]any{"projects": out, "role": role})
 	return nil
@@ -50,8 +76,8 @@ func (a *App) handleProjectCreate(w http.ResponseWriter, r *http.Request, p *Pri
 	if err != nil {
 		return err
 	}
-	if rank[role] < rank["member"] {
-		return errForbidden
+	if rank[role] < rank[orDefault(org.Policy.ProjectCreate, "member")] {
+		return errf(403, "only %ss can create projects in %s", orDefault(org.Policy.ProjectCreate, "member"), org.Name)
 	}
 	var in struct {
 		Name     string  `json:"name"`
@@ -62,7 +88,7 @@ func (a *App) handleProjectCreate(w http.ResponseWriter, r *http.Request, p *Pri
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	in.Name = strings.TrimSpace(in.Name)
+	in.Name = clip(in.Name, 80)
 	slug := slugify(in.Slug)
 	if slug == "" {
 		slug = slugify(in.Name)
@@ -102,11 +128,21 @@ func (a *App) handleProjectCreate(w http.ResponseWriter, r *http.Request, p *Pri
 		}
 	}
 	for _, s := range in.Services {
-		n := slugify(s.Name)
-		if n == "" {
+		if strings.TrimSpace(s.Name) == "" {
 			continue
 		}
-		if _, err := tx.Exec(`INSERT INTO services(id,project_id,name,path,created_at) VALUES(?,?,?,?,?)`, newID(), pid, n, cleanPath(s.Path), now()); err != nil {
+		n, dir, err := checkService(s)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO services(id,project_id,name,path,created_at) VALUES(?,?,?,?,?)`, newID(), pid, n, dir, now()); isUnique(err) {
+			return errf(409, "service %q is listed twice", n)
+		} else if err != nil {
+			return err
+		}
+	}
+	if rank[role] < rank["admin"] { // whoever creates a project can run it
+		if _, err := tx.Exec(`INSERT INTO project_access(project_id,subject_kind,subject_id,role) VALUES(?,'user',?,'admin')`, pid, p.User.ID); err != nil {
 			return err
 		}
 	}
@@ -127,17 +163,18 @@ func (a *App) handleProjectGet(w http.ResponseWriter, r *http.Request, p *Princi
 		return errForbidden
 	}
 	envs := []map[string]any{}
-	rows, err := a.db.Query(`SELECT slug,name,read_role,write_role,approval FROM environments WHERE project_id=? ORDER BY position,slug`, acc.Proj.ID)
+	rows, err := a.db.Query(`SELECT id,slug,name,read_role,write_role,approval FROM environments WHERE project_id=? AND deleted_at=0 ORDER BY position,slug`, acc.Proj.ID)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
-		var s, n, rr, wr string
-		var approval bool
-		rows.Scan(&s, &n, &rr, &wr, &approval)
-		envs = append(envs, map[string]any{"slug": s, "name": n, "read_role": rr, "write_role": wr, "approval": approval,
-			"can_read": rank[acc.Role] >= rank[rr], "can_write": rank[acc.Role] >= rank[wr],
-			"can_propose": acc.canPropose(&Env{Approval: approval})})
+		var e Env
+		if err := rows.Scan(&e.ID, &e.Slug, &e.Name, &e.ReadRole, &e.WriteRole, &e.Approval); err != nil {
+			return err
+		}
+		envs = append(envs, map[string]any{"slug": e.Slug, "name": e.Name, "read_role": e.ReadRole, "write_role": e.WriteRole,
+			"approval": acc.needsApproval(&e), "approval_by_policy": !e.Approval && acc.Org.needsApproval(&e), "can_manage": acc.canManage(&e), "temporary": acc.Grants[e.ID],
+			"can_read": acc.canRead(&e, ""), "can_write": acc.canWrite(&e), "can_propose": acc.canPropose(&e)})
 	}
 	rows.Close()
 	svcs := []map[string]any{}
@@ -152,8 +189,9 @@ func (a *App) handleProjectGet(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	rows.Close()
 	writeJSON(w, 200, map[string]any{
-		"project": map[string]any{"slug": acc.Proj.Slug, "name": acc.Proj.Name, "repo_url": acc.Proj.RepoURL},
-		"org":     map[string]any{"slug": acc.Org.Slug, "name": acc.Org.Name},
+		"project": map[string]any{"slug": acc.Proj.Slug, "name": acc.Proj.Name, "repo_url": acc.Proj.RepoURL, "restricted": acc.Proj.Restricted},
+		"org":     map[string]any{"slug": acc.Org.Slug, "name": acc.Org.Name, "personal": acc.Org.Personal, "emergency": acc.Org.Policy.Emergency, "max_access_hours": acc.Org.Policy.MaxAccessHours, "token_max_days": acc.Org.Policy.TokenMaxDays},
+		"owner":   acc.canWeaken(),
 		"role":    acc.Role, "envs": envs, "services": svcs,
 	})
 	return nil
@@ -182,35 +220,22 @@ func (a *App) handleProjectUpdate(w http.ResponseWriter, r *http.Request, p *Pri
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if in.Name != nil && strings.TrimSpace(*in.Name) != "" {
-		a.db.Exec(`UPDATE projects SET name=? WHERE id=?`, strings.TrimSpace(*in.Name), acc.Proj.ID)
+	var what []string
+	if in.Name != nil && clip(*in.Name, 80) != "" && clip(*in.Name, 80) != acc.Proj.Name {
+		if _, err := a.db.Exec(`UPDATE projects SET name=? WHERE id=?`, clip(*in.Name, 80), acc.Proj.ID); err != nil {
+			return err
+		}
+		what = append(what, acc.Proj.Name+" → "+clip(*in.Name, 80))
 	}
-	if in.RepoURL != nil {
-		a.db.Exec(`UPDATE projects SET repo_url=? WHERE id=?`, strings.TrimSpace(*in.RepoURL), acc.Proj.ID)
+	if in.RepoURL != nil && clip(*in.RepoURL, 300) != acc.Proj.RepoURL {
+		if _, err := a.db.Exec(`UPDATE projects SET repo_url=? WHERE id=?`, clip(*in.RepoURL, 300), acc.Proj.ID); err != nil {
+			return err
+		}
+		what = append(what, "repository "+clip(*in.RepoURL, 300))
 	}
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "project.update", acc.Proj.Slug, "")
-	writeJSON(w, 200, map[string]bool{"ok": true})
-	return nil
-}
-
-func (a *App) handleProjectDelete(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	acc, err := a.adminAccess(w, r, p, "admin")
-	if err != nil {
-		return err
+	if len(what) > 0 {
+		a.audit(p, acc.Org.ID, acc.Proj.ID, "project.update", acc.Proj.Slug, strings.Join(what, ", "))
 	}
-	tx, err := a.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	tx.Exec(`DELETE FROM secret_versions WHERE project_id=?`, acc.Proj.ID)
-	if _, err := tx.Exec(`DELETE FROM projects WHERE id=?`, acc.Proj.ID); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	a.audit(p, acc.Org.ID, "", "project.delete", acc.Proj.Slug, "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }
@@ -226,18 +251,18 @@ func (a *App) handleServiceCreate(w http.ResponseWriter, r *http.Request, p *Pri
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	name := slugify(in.Name)
-	if name == "" || name == "shared" {
-		return errf(400, "choose another service name")
+	name, dir, err := checkService(in)
+	if err != nil {
+		return err
 	}
-	_, err = a.db.Exec(`INSERT INTO services(id,project_id,name,path,created_at) VALUES(?,?,?,?,?)`, newID(), acc.Proj.ID, name, cleanPath(in.Path), now())
+	_, err = a.db.Exec(`INSERT INTO services(id,project_id,name,path,created_at) VALUES(?,?,?,?,?)`, newID(), acc.Proj.ID, name, dir, now())
 	if isUnique(err) {
 		return errf(409, "service %q already exists", name)
 	}
 	if err != nil {
 		return err
 	}
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "service.create", name, in.Path)
+	a.audit(p, acc.Org.ID, acc.Proj.ID, "service.create", name, dir)
 	writeJSON(w, 201, map[string]string{"name": name})
 	return nil
 }
@@ -251,41 +276,18 @@ func (a *App) handleServiceUpdate(w http.ResponseWriter, r *http.Request, p *Pri
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	res, err := a.db.Exec(`UPDATE services SET path=? WHERE project_id=? AND name=?`, cleanPath(in.Path), acc.Proj.ID, r.PathValue("svc"))
+	dir, err := cleanPath(in.Path)
+	if err != nil {
+		return err
+	}
+	res, err := a.db.Exec(`UPDATE services SET path=? WHERE project_id=? AND name=?`, dir, acc.Proj.ID, r.PathValue("svc"))
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return errNotFound
 	}
-	writeJSON(w, 200, map[string]bool{"ok": true})
-	return nil
-}
-
-func (a *App) handleServiceDelete(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	acc, err := a.adminAccess(w, r, p, "admin")
-	if err != nil {
-		return err
-	}
-	sid, err := a.serviceFor(acc.Proj.ID, r.PathValue("svc"))
-	if err != nil || sid == "" {
-		return errNotFound
-	}
-	tx, err := a.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	tx.Exec(`DELETE FROM secrets WHERE service_id=?`, sid)
-	tx.Exec(`DELETE FROM secret_versions WHERE service_id=?`, sid)
-	tx.Exec(`DELETE FROM tokens WHERE service_id=?`, sid)
-	tx.Exec(`DELETE FROM sync_targets WHERE service_id=?`, sid)
-	tx.Exec(`DELETE FROM change_requests WHERE service_id=?`, sid)
-	tx.Exec(`DELETE FROM services WHERE id=?`, sid)
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "service.delete", r.PathValue("svc"), "")
+	a.audit(p, acc.Org.ID, acc.Proj.ID, "service.update", r.PathValue("svc"), "folder "+orDefault(dir, "(repository root)"))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }
@@ -301,6 +303,7 @@ func (a *App) handleEnvCreate(w http.ResponseWriter, r *http.Request, p *Princip
 		Name      string `json:"name"`
 		ReadRole  string `json:"read_role"`
 		WriteRole string `json:"write_role"`
+		After     string `json:"after"` // environment it follows; by default it goes before the last one
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -315,21 +318,70 @@ func (a *App) handleEnvCreate(w http.ResponseWriter, r *http.Request, p *Princip
 	if in.WriteRole == "" {
 		in.WriteRole = "member"
 	}
-	if !validRole(in.ReadRole) || !validRole(in.WriteRole) {
+	if !validEnvRole(in.ReadRole) || !validEnvRole(in.WriteRole) {
 		return errf(400, "invalid role")
 	}
-	var pos int
-	a.db.QueryRow(`SELECT COALESCE(MAX(position),0)+1 FROM environments WHERE project_id=?`, acc.Proj.ID).Scan(&pos)
-	_, err = a.db.Exec(`INSERT INTO environments(id,project_id,slug,name,read_role,write_role,position) VALUES(?,?,?,?,?,?,?)`,
-		newID(), acc.Proj.ID, slug, strings.TrimSpace(in.Name), in.ReadRole, in.WriteRole, pos)
+	if rank[acc.Role] < rank[in.ReadRole] || rank[acc.Role] < rank[in.WriteRole] {
+		return errf(403, "you can't close an environment to yourself")
+	}
+	envs, err := a.projectEnvs(acc.Proj.ID)
+	if err != nil {
+		return err
+	}
+	// dev -> stage -> main: a new step usually belongs before the last one
+	at := max(len(envs)-1, 0)
+	if in.After != "" {
+		e, err := a.envFor(acc.Proj.ID, in.After)
+		if err != nil {
+			return err
+		}
+		for i := range envs {
+			if envs[i].ID == e.ID {
+				at = i + 1
+			}
+		}
+	}
+	id := newID()
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	order := []string{}
+	for i, e := range envs {
+		if i == at {
+			order = append(order, id)
+		}
+		order = append(order, e.ID)
+	}
+	if at >= len(envs) {
+		order = append(order, id)
+	}
+	_, err = tx.Exec(`INSERT INTO environments(id,project_id,slug,name,read_role,write_role,position) VALUES(?,?,?,?,?,?,?)`,
+		id, acc.Proj.ID, slug, clip(in.Name, 40), in.ReadRole, in.WriteRole, at)
 	if isUnique(err) {
 		return errf(409, "environment %q already exists", slug)
 	}
 	if err != nil {
 		return err
 	}
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "env.create", slug, "")
+	if err := setPositions(tx, order); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	a.audit(p, acc.Org.ID, acc.Proj.ID, "env.create", slug, "read="+in.ReadRole+" write="+in.WriteRole)
 	writeJSON(w, 201, map[string]string{"slug": slug})
+	return nil
+}
+
+func setPositions(tx *sql.Tx, ids []string) error {
+	for i, id := range ids {
+		if _, err := tx.Exec(`UPDATE environments SET position=? WHERE id=?`, i, id); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -343,142 +395,99 @@ func (a *App) handleEnvUpdate(w http.ResponseWriter, r *http.Request, p *Princip
 		return err
 	}
 	var in struct {
+		Name      string `json:"name"`
 		ReadRole  string `json:"read_role"`
 		WriteRole string `json:"write_role"`
 		Approval  *bool  `json:"approval"`
+		Move      int    `json:"move"` // -1 = one step earlier, 1 = one step later
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if in.ReadRole == "" {
-		in.ReadRole = e.ReadRole
+	next := *e
+	next.ReadRole, next.WriteRole = orDefault(in.ReadRole, e.ReadRole), orDefault(in.WriteRole, e.WriteRole)
+	next.Name = orDefault(clip(in.Name, 40), e.Name)
+	if in.Approval != nil {
+		next.Approval = *in.Approval
 	}
-	if in.WriteRole == "" {
-		in.WriteRole = e.WriteRole
-	}
-	if !validRole(in.ReadRole) || !validRole(in.WriteRole) {
+	if !validEnvRole(next.ReadRole) || !validEnvRole(next.WriteRole) {
 		return errf(400, "invalid role")
 	}
-	approval := e.Approval
-	if in.Approval != nil {
-		approval = *in.Approval
+	if !acc.canManage(e, next.ReadRole, next.WriteRole) {
+		return errf(403, "only somebody whose role covers %s can change who may use it", e.Slug)
 	}
-	if _, err := a.db.Exec(`UPDATE environments SET read_role=?, write_role=?, approval=? WHERE id=?`, in.ReadRole, in.WriteRole, approval, e.ID); err != nil {
-		return err
+	weaker := (e.Approval && !next.Approval) || rank[next.ReadRole] < rank[e.ReadRole] || rank[next.WriteRole] < rank[e.WriteRole]
+	if weaker && acc.Org.needsApproval(e) && !acc.canWeaken() {
+		return errf(403, "changes to %s need a second person, so only an owner of the organization can loosen its rules", e.Slug)
 	}
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "env.access", e.Slug, fmt.Sprintf("read=%s write=%s approval=%v", in.ReadRole, in.WriteRole, approval))
-	writeJSON(w, 200, map[string]bool{"ok": true})
-	return nil
-}
-
-func (a *App) handleEnvDelete(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	acc, err := a.adminAccess(w, r, p, "admin")
-	if err != nil {
-		return err
-	}
-	e, err := a.envFor(acc.Proj.ID, r.PathValue("env"))
-	if err != nil {
-		return err
-	}
-	var n int
-	a.db.QueryRow(`SELECT COUNT(*) FROM environments WHERE project_id=?`, acc.Proj.ID).Scan(&n)
-	if n <= 1 {
-		return errf(400, "a project needs at least one environment")
+	if next.Approval && !e.Approval {
+		if err := a.enoughReviewers(acc, &next); err != nil {
+			return err
+		}
 	}
 	tx, err := a.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	tx.Exec(`DELETE FROM secret_versions WHERE env_id=?`, e.ID)
-	tx.Exec(`DELETE FROM tokens WHERE env_id=?`, e.ID)
-	if _, err := tx.Exec(`DELETE FROM environments WHERE id=?`, e.ID); err != nil {
+	if _, err := tx.Exec(`UPDATE environments SET name=?,read_role=?,write_role=?,approval=? WHERE id=?`, next.Name, next.ReadRole, next.WriteRole, next.Approval, e.ID); err != nil {
 		return err
+	}
+	if in.Move != 0 {
+		envs, err := a.projectEnvs(acc.Proj.ID)
+		if err != nil {
+			return err
+		}
+		ids, at := []string{}, 0
+		for i, x := range envs {
+			ids = append(ids, x.ID)
+			if x.ID == e.ID {
+				at = i
+			}
+		}
+		if to := at + in.Move; to >= 0 && to < len(ids) {
+			ids[at], ids[to] = ids[to], ids[at]
+			if err := setPositions(tx, ids); err != nil {
+				return err
+			}
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "env.delete", e.Slug, "")
+	if next.ReadRole != e.ReadRole || next.WriteRole != e.WriteRole || next.Approval != e.Approval {
+		a.audit(p, acc.Org.ID, acc.Proj.ID, "env.access", e.Slug, fmt.Sprintf("read=%s write=%s approval=%v (was read=%s write=%s approval=%v)", next.ReadRole, next.WriteRole, next.Approval, e.ReadRole, e.WriteRole, e.Approval))
+	}
+	if next.Name != e.Name || in.Move != 0 {
+		a.audit(p, acc.Org.ID, acc.Proj.ID, "env.update", e.Slug, next.Name)
+	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }
 
-// ---------- service tokens (CI / servers) ----------
-
-func (a *App) handleTokenList(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	acc, err := a.adminAccess(w, r, p, "admin")
+// enoughReviewers refuses approval where nobody could ever approve.
+func (a *App) enoughReviewers(acc *Access, e *Env) error {
+	om, err := a.loadOrgMap(acc.Org)
 	if err != nil {
 		return err
 	}
-	rows, err := a.db.Query(`SELECT t.id,t.name,COALESCE(e.slug,''),COALESCE(s.name,''),t.created_by,t.created_at,t.last_used,t.expires_at
-	  FROM tokens t LEFT JOIN environments e ON e.id=t.env_id LEFT JOIN services s ON s.id=t.service_id
-	  WHERE t.kind='service' AND t.project_id=? ORDER BY t.created_at DESC`, acc.Proj.ID)
+	people, err := a.people(acc.Org)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	out := []map[string]any{}
-	for rows.Next() {
-		var id, name, env, svc, by string
-		var created, used, exp int64
-		rows.Scan(&id, &name, &env, &svc, &by, &created, &used, &exp)
-		out = append(out, map[string]any{"id": id, "name": name, "env": env, "service": svc, "created_by": by, "created_at": created, "last_used": used, "expires_at": exp})
-	}
-	writeJSON(w, 200, map[string]any{"tokens": out})
-	return nil
-}
-
-func (a *App) handleTokenCreate(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	acc, err := a.adminAccess(w, r, p, "admin")
-	if err != nil {
-		return err
-	}
-	var in struct {
-		Name        string `json:"name"`
-		Env         string `json:"env"`
-		Service     string `json:"service"`
-		ExpiresDays int    `json:"expires_days"`
-	}
-	if err := readJSON(r, &in); err != nil {
-		return err
-	}
-	if strings.TrimSpace(in.Name) == "" {
-		return errf(400, "token name is required")
-	}
-	var envID string
-	if in.Env != "" {
-		e, err := a.envFor(acc.Proj.ID, in.Env)
-		if err != nil {
-			return err
+	n := 0
+	for _, pr := range om.projects {
+		if pr.ID != acc.Proj.ID {
+			continue
 		}
-		envID = e.ID
+		for _, u := range people {
+			if ac := om.access(pr, u.ID, u.Role); ac != nil && !u.Disabled && ac.canReview(e) {
+				n++
+			}
+		}
 	}
-	svcID, err := a.serviceFor(acc.Proj.ID, in.Service)
-	if err != nil {
-		return err
+	if n < 2 {
+		return errf(400, "approval needs at least two people who can edit %s; right now there is %d", e.Slug, n)
 	}
-	var exp int64
-	if in.ExpiresDays > 0 {
-		exp = now() + int64(time.Duration(in.ExpiresDays)*24*3600)
-	}
-	tok := newToken("envxt")
-	id := newID()
-	if _, err := a.db.Exec(`INSERT INTO tokens(id,hash,kind,name,project_id,env_id,service_id,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		id, hashToken(tok), "service", strings.TrimSpace(in.Name), acc.Proj.ID, envID, svcID, p.User.Email, now(), exp); err != nil {
-		return err
-	}
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "token.create", in.Name, "env="+in.Env+" service="+in.Service)
-	writeJSON(w, 201, map[string]string{"id": id, "token": tok})
-	return nil
-}
-
-func (a *App) handleTokenDelete(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	acc, err := a.adminAccess(w, r, p, "admin")
-	if err != nil {
-		return err
-	}
-	a.db.Exec(`DELETE FROM tokens WHERE id=? AND project_id=? AND kind='service'`, r.PathValue("id"), acc.Proj.ID)
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "token.revoke", r.PathValue("id"), "")
-	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }

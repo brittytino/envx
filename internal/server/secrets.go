@@ -13,6 +13,7 @@ import (
 
 const (
 	maxValueLen   = 64 * 1024
+	maxKeyLen     = 255
 	maxChangeKeys = 1000
 )
 
@@ -23,6 +24,11 @@ type item struct {
 	UpdatedBy string `json:"updated_by"`
 	UpdatedAt int64  `json:"updated_at"`
 	Scope     string `json:"scope"` // "shared" or service name
+
+	Note       string `json:"note,omitempty"`
+	RotateDays int    `json:"rotate_days,omitempty"`
+	DueAt      int64  `json:"due_at,omitempty"`  // replace the value by then
+	Flagged    string `json:"flagged,omitempty"` // why it should be replaced now
 }
 
 func aad(projID, envID, svcID, key string) []byte {
@@ -81,10 +87,10 @@ func (a *App) load(sc *scopeCtx, resolved bool) ([]item, error) {
 		return nil, err
 	}
 	names := a.serviceNames(sc.acc.Proj.ID)
-	q := `SELECT key,value,version,updated_by,updated_at,service_id FROM secrets WHERE env_id=? AND service_id=?`
+	q := `SELECT key,value,version,updated_by,updated_at,service_id,note,rotate_days,due_at,flagged FROM secrets WHERE env_id=? AND service_id=?`
 	args := []any{sc.env.ID, sc.svcID}
 	if resolved && sc.svcID != "" {
-		q = `SELECT key,value,version,updated_by,updated_at,service_id FROM secrets WHERE env_id=? AND service_id IN (?, '')`
+		q = `SELECT key,value,version,updated_by,updated_at,service_id,note,rotate_days,due_at,flagged FROM secrets WHERE env_id=? AND service_id IN (?, '')`
 	}
 	rows, err := a.db.Query(q, args...)
 	if err != nil {
@@ -96,7 +102,7 @@ func (a *App) load(sc *scopeCtx, resolved bool) ([]item, error) {
 		var it item
 		var enc []byte
 		var sid string
-		if err := rows.Scan(&it.Key, &enc, &it.Version, &it.UpdatedBy, &it.UpdatedAt, &sid); err != nil {
+		if err := rows.Scan(&it.Key, &enc, &it.Version, &it.UpdatedBy, &it.UpdatedAt, &sid, &it.Note, &it.RotateDays, &it.DueAt, &it.Flagged); err != nil {
 			return nil, err
 		}
 		pt, err := vault.Open(dek, enc, aad(sc.acc.Proj.ID, sc.env.ID, sid, it.Key))
@@ -130,7 +136,9 @@ func (a *App) handleSecretsList(w http.ResponseWriter, r *http.Request, p *Princ
 	if err != nil {
 		return err
 	}
-	a.audit(p, sc.acc.Org.ID, sc.acc.Proj.ID, "secrets.view", scopeLabel(sc), fmt.Sprintf("%d keys", len(items)))
+	if err := a.auditUse(p, sc, "secrets.view", "view", fmt.Sprintf("%d keys", len(items))); err != nil {
+		return err
+	}
 	writeJSON(w, 200, map[string]any{"secrets": items, "can_write": sc.acc.canWrite(sc.env)})
 	return nil
 }
@@ -151,6 +159,7 @@ type changeSet struct {
 	Set     map[string]string `json:"set"`
 	Delete  []string          `json:"delete"`
 	Replace bool              `json:"replace"` // delete keys in scope that are not in Set
+	Note    string            `json:"note"`    // why, shown to the reviewer
 }
 
 type changeResult struct {
@@ -165,7 +174,15 @@ func validateChange(set map[string]string, del []string) error {
 	if len(set)+len(del) > maxChangeKeys {
 		return errf(400, "too many changes in one request (max %d)", maxChangeKeys)
 	}
+	for _, k := range del {
+		if len(k) > maxKeyLen || !dotenv.KeyRe.MatchString(k) {
+			return errf(400, "invalid variable name %q", clip(k, 60))
+		}
+	}
 	for k, v := range set {
+		if len(k) > maxKeyLen {
+			return errf(400, "variable names can have at most %d characters", maxKeyLen)
+		}
 		if !dotenv.KeyRe.MatchString(k) {
 			return errf(400, "invalid variable name %q (use letters, digits and underscores)", k)
 		}
@@ -176,7 +193,9 @@ func validateChange(set map[string]string, del []string) error {
 	return nil
 }
 
-func (a *App) apply(sc *scopeCtx, set map[string]string, del []string, replace, skipExisting bool, actor string) (*changeResult, error) {
+// apply writes a change and its audit event in one transaction: there is never one without the other.
+func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor string) (*changeResult, error) {
+	set, del, replace, skipExisting := ch.Set, ch.Delete, ch.Replace, ch.SkipExisting
 	if err := validateChange(set, del); err != nil {
 		return nil, err
 	}
@@ -232,7 +251,8 @@ func (a *App) apply(sc *scopeCtx, set map[string]string, del []string, replace, 
 		action := "create"
 		if exists {
 			action = "update"
-			_, err = tx.Exec(`UPDATE secrets SET value=?,version=?,updated_by=?,updated_at=? WHERE env_id=? AND service_id=? AND key=?`, enc, ver, actor, now(), eid, sid, k)
+			_, err = tx.Exec(`UPDATE secrets SET value=?,version=?,updated_by=?,updated_at=?,flagged='',due_at=CASE WHEN rotate_days>0 THEN ?+rotate_days*86400 ELSE 0 END WHERE env_id=? AND service_id=? AND key=?`,
+				enc, ver, actor, now(), now(), eid, sid, k)
 			res.Updated = append(res.Updated, k)
 		} else {
 			_, err = tx.Exec(`INSERT INTO secrets(id,project_id,env_id,service_id,key,value,version,updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
@@ -289,8 +309,20 @@ func (a *App) apply(sc *scopeCtx, set map[string]string, del []string, replace, 
 		}
 		res.Deleted = append(res.Deleted, k)
 	}
+	var ev *event
+	if changed(res) {
+		ev = newEvent(p, sc.acc.Org.ID, pid, action, scopeLabel(sc), describeChange(res))
+		if err := a.writeEvent(tx, ev, countUse(p, sc, "change")); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	if ev != nil {
+		a.alert(ev)
+		a.afterChange(sc)
+		a.notify(sc, p.Actor(), action, "changed variables", res)
 	}
 	return res, nil
 }
@@ -322,20 +354,28 @@ func (a *App) proposeScope(p *Principal, r *http.Request, env, svc string) (*sco
 	return a.writeScope(p, r, env, svc)
 }
 
-func (a *App) auditChange(p *Principal, sc *scopeCtx, action string, res *changeResult) {
-	var parts []string
-	if len(res.Created) > 0 {
-		parts = append(parts, "+"+strings.Join(res.Created, ","))
+func describeChange(res *changeResult) string {
+	// Numbers first: a long list of names is cut off, and nobody should be able to hide a change behind it.
+	n := []string{}
+	for _, x := range []struct {
+		k    []string
+		word string
+	}{{res.Updated, "changed"}, {res.Deleted, "deleted"}, {res.Created, "added"}} {
+		if len(x.k) > 0 {
+			n = append(n, fmt.Sprintf("%d %s", len(x.k), x.word))
+		}
 	}
+	var parts []string
 	if len(res.Updated) > 0 {
 		parts = append(parts, "~"+strings.Join(res.Updated, ","))
 	}
 	if len(res.Deleted) > 0 {
 		parts = append(parts, "-"+strings.Join(res.Deleted, ","))
 	}
-	if len(parts) > 0 {
-		a.audit(p, sc.acc.Org.ID, sc.acc.Proj.ID, action, scopeLabel(sc), strings.Join(parts, " "))
+	if len(res.Created) > 0 {
+		parts = append(parts, "+"+strings.Join(res.Created, ","))
 	}
+	return strings.Join(n, ", ") + ": " + strings.Join(parts, " ")
 }
 
 func (a *App) handleSecretsPut(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -350,7 +390,7 @@ func (a *App) handleSecretsPut(w http.ResponseWriter, r *http.Request, p *Princi
 	if in.Replace && !sc.acc.canWrite(sc.env) {
 		return errf(403, "you can propose changes to %s, but not replace everything in it", sc.env.Slug)
 	}
-	return a.commit(w, p, sc, change{Set: in.Set, Delete: in.Delete, Replace: in.Replace}, "secrets.update")
+	return a.commit(w, p, sc, change{Set: in.Set, Delete: in.Delete, Replace: in.Replace, Note: in.Note}, "secrets.update")
 }
 
 func (a *App) handleSecretsImport(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -394,7 +434,9 @@ func (a *App) handleSecretsExport(w http.ResponseWriter, r *http.Request, p *Pri
 		return err
 	}
 	m := expandRefs(itemMap(items))
-	a.audit(p, sc.acc.Org.ID, sc.acc.Proj.ID, "secrets.pull", scopeLabel(sc), fmt.Sprintf("%d keys", len(m)))
+	if err := a.auditUse(p, sc, "secrets.pull", "pull", fmt.Sprintf("%d keys", len(m))); err != nil {
+		return err
+	}
 	switch q.Get("format") {
 	case "json":
 		writeJSON(w, 200, m)
@@ -447,7 +489,9 @@ func (a *App) handleSecretsHistory(w http.ResponseWriter, r *http.Request, p *Pr
 		}
 		out = append(out, e)
 	}
-	a.audit(p, sc.acc.Org.ID, sc.acc.Proj.ID, "secrets.history", scopeLabel(sc), key)
+	if err := a.auditUse(p, sc, "secrets.history", "view", key); err != nil {
+		return err
+	}
 	writeJSON(w, 200, map[string]any{"versions": out})
 	return nil
 }
@@ -463,6 +507,9 @@ func (a *App) handleSecretsRollback(w http.ResponseWriter, r *http.Request, p *P
 	sc, err := a.writeScope(p, r, in.Env, in.Service)
 	if err != nil {
 		return err
+	}
+	if !sc.acc.canRead(sc.env, sc.svcID) { // the old value would end up in a request its author can read
+		return errf(403, "you don't have access to the %s environment", sc.env.Slug)
 	}
 	var enc []byte
 	var action string
@@ -502,25 +549,29 @@ func (a *App) handleSecretsDrift(w http.ResponseWriter, r *http.Request, p *Prin
 	if err != nil {
 		return err
 	}
-	var envs []string
-	rows, err := a.db.Query(`SELECT slug FROM environments WHERE project_id=? ORDER BY position,slug`, acc.Proj.ID)
+	all, err := a.projectEnvs(acc.Proj.ID)
 	if err != nil {
 		return err
 	}
-	for rows.Next() {
-		var s string
-		rows.Scan(&s)
-		envs = append(envs, s)
+	envs, hidden := []string{}, map[string]bool{}
+	for _, e := range all {
+		if acc.Org.Policy.HideNames && !acc.canRead(e, sid) {
+			hidden[e.Slug] = true
+			continue
+		}
+		envs = append(envs, e.Slug)
 	}
-	rows.Close()
 	presence := map[string]map[string]bool{}
-	rows, err = a.db.Query(`SELECT s.key,e.slug FROM secrets s JOIN environments e ON e.id=s.env_id WHERE s.project_id=? AND s.service_id IN (?, '')`, acc.Proj.ID, sid)
+	rows, err := a.db.Query(`SELECT s.key,e.slug FROM secrets s JOIN environments e ON e.id=s.env_id WHERE s.project_id=? AND e.deleted_at=0 AND s.service_id IN (?, '')`, acc.Proj.ID, sid)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var k, e string
 		rows.Scan(&k, &e)
+		if hidden[e] {
+			continue
+		}
 		if presence[k] == nil {
 			presence[k] = map[string]bool{}
 		}
@@ -537,5 +588,73 @@ func (a *App) handleSecretsDrift(w http.ResponseWriter, r *http.Request, p *Prin
 		out = append(out, map[string]any{"key": k, "present": presence[k]})
 	}
 	writeJSON(w, 200, map[string]any{"envs": envs, "keys": out})
+	return nil
+}
+
+// ---------- notes and rotation ----------
+
+// PATCH /secrets/meta {env, service, key, note?, rotate_days?, due_at?, flagged?} describes a variable. It never
+// touches the value, so it needs no approval.
+func (a *App) handleSecretsMeta(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	var in struct {
+		Env, Service, Key string
+		Note              *string
+		RotateDays        *int   `json:"rotate_days"`
+		DueAt             *int64 `json:"due_at"`
+		Flagged           *string
+	}
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	sc, err := a.writeScope(p, r, in.Env, in.Service)
+	if err != nil {
+		return err
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id, note, flagged string
+	var days int
+	var due, updated int64
+	if tx.QueryRow(`SELECT id,note,rotate_days,due_at,flagged,updated_at FROM secrets WHERE env_id=? AND service_id=? AND key=?`, sc.env.ID, sc.svcID, in.Key).Scan(&id, &note, &days, &due, &flagged, &updated) != nil {
+		return errf(404, "%s not found", clip(in.Key, 60))
+	}
+	var what []string
+	if in.Note != nil && clip(*in.Note, 500) != note {
+		note = clip(*in.Note, 500)
+		what = append(what, "note")
+	}
+	if in.RotateDays != nil && *in.RotateDays != days {
+		if days = *in.RotateDays; days < 0 || days > 3650 {
+			return errf(400, "rotate_days must be between 0 and 3650")
+		}
+		due = 0
+		if days > 0 {
+			due = updated + int64(days)*86400
+		}
+		what = append(what, fmt.Sprintf("replace every %d days", days))
+	}
+	if in.DueAt != nil && *in.DueAt != due {
+		if due = *in.DueAt; due < 0 {
+			return errf(400, "due_at must be a unix time")
+		}
+		what = append(what, "due date")
+	}
+	if in.Flagged != nil && clip(*in.Flagged, 200) != flagged {
+		flagged = clip(*in.Flagged, 200)
+		what = append(what, map[bool]string{true: "marked for replacement", false: "mark removed"}[flagged != ""])
+	}
+	if _, err := tx.Exec(`UPDATE secrets SET note=?,rotate_days=?,due_at=?,flagged=? WHERE id=?`, note, days, due, flagged, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if len(what) > 0 {
+		a.audit(p, sc.acc.Org.ID, sc.acc.Proj.ID, "secrets.describe", scopeLabel(sc), in.Key+": "+strings.Join(what, ", "))
+	}
+	writeJSON(w, 200, map[string]any{"note": note, "rotate_days": days, "due_at": due, "flagged": flagged})
 	return nil
 }
