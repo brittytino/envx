@@ -1,5 +1,7 @@
 # envx
 
+[Website](https://brittytino.github.io/envx/) · [Deploy on AWS](docs/DEPLOY-AWS.md) · [GitHub integration](docs/GITHUB.md)
+
 **Share environment variables with your whole team — and CI — from one place. Free, open source, one tiny binary.**
 
 No more pasting `.env` files into chat. A new teammate runs three commands and has the exact same environment as everyone else.
@@ -46,6 +48,16 @@ docker run -d -p 8080:8080 -v envx-data:/data ghcr.io/brittytino/envx:latest
 Open the URL and create the first account. It becomes the administrator; everyone else joins by invite.
 
 ## Quick start (your repo)
+
+Install the command (macOS, Linux):
+```bash
+curl -fsSL https://brittytino.github.io/envx/install.sh | sh
+```
+Windows, in PowerShell:
+```powershell
+irm https://brittytino.github.io/envx/install.ps1 | iex
+```
+Both check the download's checksum. Or take a file from [Releases](https://github.com/brittytino/envx/releases).
 
 ```bash
 envx login                          # email + password, once per machine

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>envx: one .env for your whole team</title>
+<meta name="description" content="Stop sharing .env files in chat. envx keeps every developer, server and CI job on the same environment variables. Free, open source and self-hosted. No seat pricing.">
+<link rel="canonical" href="https://brittytino.github.io/envx/">
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="onest.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="theme-color" content="#4338ca">
+<meta property="og:type" content="website">
+<meta property="og:title" content="One .env for your whole team">
+<meta property="og:description" content="Free, open source environment variables for startups. Self-hosted, one small program, no seat pricing.">
+<meta property="og:url" content="https://brittytino.github.io/envx/">
+<meta property="og:image" content="https://brittytino.github.io/envx/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"envx","applicationCategory":"DeveloperApplication","operatingSystem":"Windows, macOS, Linux","url":"https://brittytino.github.io/envx/","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="band nav">
+  <a class="logo" href="./"><img src="icon.svg" width="30" height="30" alt="">envx</a>
+  <nav aria-label="Main"><a href="#startups">For startups</a><a href="#monorepo">Monorepos</a><a href="#security">Security</a><a href="#cost">Cost</a></nav>
+  <a class="btn small" href="https://github.com/brittytino/envx">GitHub</a>
+</header>
+
+<main id="main">
+<section class="band hero">
+  <div class="intro">
+    <h1>One .env for your whole team</h1>
+    <p>Change a value once. Every developer, server and CI job gets it. No more “can someone send me the latest .env?”</p>
+    <div class="cta"><a class="btn sun" href="#start">Set it up</a><a class="btn line" href="https://github.com/brittytino/envx">See the code</a></div>
+    <p class="fine">Free for any team size. Open source. Runs on your own server.</p>
+  </div>
+  <div class="demo" id="demo">
+    <form class="vault" id="edit">
+      <div class="bar"><b>shop</b><span>development</span></div>
+      <label for="val">STRIPE_KEY</label>
+      <div class="field"><input id="val" value="sk_test_new" maxlength="22" spellcheck="false" autocomplete="off"><button class="btn sun">Save</button></div>
+      <p id="log" aria-live="polite">Maya set version 7</p>
+    </form>
+    <div class="terms" id="terms"></div>
+    <p class="fine">Try it: change the value and save. Example data.</p>
+  </div>
+</section>
+
+<section class="band" id="startups">
+  <h2>Made for a team that is moving too fast to babysit config</h2>
+  <p class="lead">These five days happen at every startup. Here is what each one looks like with envx.</p>
+  <ol class="days">
+    <li><h3>A new developer starts</h3><p>They accept your invite, clone the repo and run two commands. The app starts with the right values, and nobody has to dig through chat history.</p><pre>envx login --web
+envx run -- npm run dev</pre></li>
+    <li><h3>A key has to be replaced</h3><p>Change it once. Everyone gets the new one the next time they start the app, and GitHub Actions is updated within seconds.</p><pre>envx set STRIPE_KEY</pre></li>
+    <li><h3>Someone edits production</h3><p>Turn on approval, and a second person has to say yes first. If it still goes wrong, bring back any earlier version.</p><pre>envx changes approve 7f3a…</pre></li>
+    <li><h3>A contractor leaves</h3><p>Remove them and their access ends at once. The log shows which environments they opened, so you know what to replace.</p><pre>Members → Remove</pre></li>
+    <li><h3>A secret lands in git</h3><p>The scanner looks for your real values, in the code and in every old commit.</p><pre>envx scan --history</pre></li>
+  </ol>
+</section>
+
+<section class="field-indigo band" id="monorepo">
+  <div class="two">
+    <div>
+      <h2>Knows which service you are standing in</h2>
+      <p>Put shared values in one place and override only what differs. In a monorepo, envx picks the service from your current folder. Choose one:</p>
+      <div class="tree" id="tree" role="group" aria-label="Choose a folder"></div>
+    </div>
+    <div class="result"><pre id="cmd" class="cmd"></pre><div class="scroll"><table><thead><tr><th>Variable</th><th>Value</th><th>From</th></tr></thead><tbody id="vars"></tbody></table></div></div>
+  </div>
+</section>
+
+<section class="band" id="app">
+  <h2>Nobody needs training</h2>
+  <p class="lead">Paste a .env file and you are done. The same app works on your phone, so approving a production change doesn’t wait until you are back at your desk.</p>
+  <div class="shots">
+    <img class="desk" src="app.png" width="2360" height="1520" loading="lazy" alt="The envx web app showing a project's development variables, with hidden values and buttons to reveal, copy, edit and restore each one">
+    <img class="phone" src="phone.png" width="780" height="1520" loading="lazy" alt="Reviewing a production change on a phone, with Reject and Approve buttons">
+  </div>
+  <ul class="list">
+    <li><b>GitHub built in.</b> Sign in with GitHub and keep Actions secrets in sync, private repos included.</li>
+    <li><b>Any language.</b> envx starts your command with the values set. There is no library to add.</li>
+    <li><b>Spot what is missing.</b> Compare environments and see which variable production doesn’t have yet.</li>
+    <li><b>Stay informed.</b> Slack, Discord or your own webhook when something changes. Names only, never values.</li>
+    <li><b>Build on other values.</b> Use <code>${DB_HOST}</code> inside another variable and change it once.</li>
+    <li><b>Safe tokens for servers.</b> Read-only, limited to one environment and one service.</li>
+  </ul>
+</section>
+
+<section class="band dark" id="security">
+  <div class="two">
+    <div><h2>What we protect, and what you should know</h2>
+      <p>Secrets deserve plain answers, so here are both sides.</p>
+      <p><a href="https://github.com/brittytino/envx/blob/main/docs/PLAN.md#5-security-model">Read the security model</a></p></div>
+    <div class="sides">
+      <div><h3>Protected</h3><ul>
+        <li>Every value is encrypted with AES-256-GCM, with a separate key for each project</li>
+        <li>Only admins can read production unless you change it</li>
+        <li>Two-factor sign-in, and a log of who read or changed what</li>
+        <li>It never reads your source code, and there is no tracking</li></ul></div>
+      <div><h3>Good to know</h3><ul>
+        <li>The server can decrypt values, because it has to hand them out. It is not end-to-end encrypted</li>
+        <li>envx is young, and has not had an outside security audit</li>
+        <li>You run it, so backups and updates are yours. The AWS setup takes daily backups for you</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="cost">
+  <div class="two cost">
+    <p class="zero">$0</p>
+    <div><h2>No plans. No seats. No sales call.</h2>
+      <p>Everything on this page is included for everyone, under the MIT license. Hire ten people and the price is still zero.</p>
+      <p>You only pay for the machine you run it on. The ready-made AWS setup costs roughly $12 to $14 a month. A server you already have costs nothing extra: envx is a single program of about 12 MB, with no separate database.</p></div>
+  </div>
+</section>
+
+<section class="field-indigo band" id="start">
+  <h2>Running before your coffee gets cold</h2>
+  <ol class="steps">
+    <li><h3>Start the server</h3>
+      <div class="tabs" data-tabs="server"></div><div class="code"><pre id="c-server"></pre><button class="copy" data-for="c-server">Copy</button></div><p id="n-server" class="note"></p></li>
+    <li><h3>Install the command</h3>
+      <div class="tabs" data-tabs="cli"></div><div class="code"><pre id="c-cli"></pre><button class="copy" data-for="c-cli">Copy</button></div><p id="n-cli" class="note"></p></li>
+    <li><h3>Connect your repo</h3>
+      <div class="code"><pre id="c-repo">envx login
+envx init --create --scan
+envx run -- npm run dev</pre><button class="copy" data-for="c-repo">Copy</button></div><p class="note">The scan finds the .env files you already have, in every folder, and uploads them.</p></li>
+  </ol>
+</section>
+
+<section class="band faq" id="faq">
+  <h2>Questions</h2>
+  <div>
+    <details><summary>Is it really free? What is the catch?</summary><p>There isn’t one. There is no paid version and no locked feature. The code is MIT licensed, so nobody can take it away from you later.</p></details>
+    <details><summary>Do you host it for me?</summary><p>No. You run your own copy, and your secrets never pass through us. Docker or the AWS template gets you there.</p></details>
+    <details><summary>What if the envx server is down?</summary><p>Apps that are already running keep their values. Starting one with <code>envx run</code> needs the server. If you want a local copy, <code>envx pull</code> writes a .env file.</p></details>
+    <details><summary>Can we move away later?</summary><p>Yes. <code>envx pull</code> gives you ordinary .env files at any time.</p></details>
+    <details><summary>Does it work outside JavaScript?</summary><p>Yes. Python, Go, Ruby, PHP, Java: if it reads environment variables, <code>envx run</code> can start it.</p></details>
+    <details><summary>Something is missing or broken. Where do I say so?</summary><p><a href="https://github.com/brittytino/envx/issues">Open an issue on GitHub</a>. Startups trying it for real shape what gets built next.</p></details>
+  </div>
+</section>
+</main>
+
+<footer class="band dark foot">
+  <a class="logo" href="./"><img src="icon.svg" width="30" height="30" alt="">envx</a>
+  <nav aria-label="Footer"><a href="https://github.com/brittytino/envx#readme">Docs</a><a href="https://github.com/brittytino/envx/blob/main/docs/DEPLOY-AWS.md">AWS guide</a><a href="https://github.com/brittytino/envx/blob/main/docs/GITHUB.md">GitHub guide</a><a href="https://github.com/brittytino/envx/releases">Downloads</a><a href="https://github.com/brittytino/envx/blob/main/LICENSE">MIT license</a></nav>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

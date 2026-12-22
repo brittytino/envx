@@ -1,0 +1,29 @@
+name: site
+# Publishes site/ to GitHub Pages (free). Turn on once: Settings > Pages > Source: GitHub Actions.
+on:
+  push:
+    branches: [main]
+    paths: ["site/**", ".github/workflows/site.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: pages
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Offer npm on the page once the package exists
+        run: |
+          if npm view @brittytino/envx version; then sed -i 's#/\*npm-off ##; s# npm-off\*/##' site/site.js; fi
+          node --check site/site.js
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with: { path: site }
+      - id: pages
+        uses: actions/deploy-pages@v4
