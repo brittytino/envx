@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs envx on any computer or server with Docker, or updates it. With a domain you get HTTPS automatically:
-#   curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/server.sh | sh -s -- env.example.com
+#   curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/server.sh | sh -s -- env.example.com
 # Without a domain it only listens on this machine, at http://localhost:8080. Optional: ENVX_PORT, ENVX_PUBLIC_URL (behind your own proxy), ENVX_HOME, ENVX_IMAGE.
 set -eu
 main() {

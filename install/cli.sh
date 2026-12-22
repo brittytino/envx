@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the envx command-line tool on macOS or Linux.   curl -fsSL https://brittytino.github.io/envx/install.sh | sh
+# Installs the envx command-line tool on macOS or Linux.   curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/cli.sh | sh
 # Set ENVX_INSTALL_DIR to choose the folder, ENVX_VERSION (v0.1.0) to choose the version.
 set -eu
 main() {

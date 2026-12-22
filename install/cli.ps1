@@ -1,4 +1,4 @@
-# Installs the envx command-line tool on Windows.   irm https://brittytino.github.io/envx/install.ps1 | iex
+# Installs the envx command-line tool on Windows.   irm https://raw.githubusercontent.com/brittytino/envx/main/install/cli.ps1 | iex
 & {
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'

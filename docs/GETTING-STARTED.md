@@ -20,13 +20,13 @@ After step 3, envx itself shows you what is next, under **Server → Getting sta
 **On AWS:** open [CloudShell](https://console.aws.amazon.com/cloudshell/home) and paste the line below. It creates one separate server and touches nothing else in your account. [Details](DEPLOY-AWS.md)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/aws.sh | sh
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/aws.sh | sh
 ```
 
 **On any other server:** connect with SSH, [install Docker](https://docs.docker.com/engine/install/), and run this with your own domain:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/server.sh | sudo sh -s -- env.example.com
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/server.sh | sudo sh -s -- env.example.com
 ```
 
 1 CPU and 1 GB of memory are enough. Open ports **80** and **443** in the provider's firewall (Google Cloud: tick *Allow HTTP* and *Allow HTTPS* on the VM. Azure: the network security group). Run one server only: the database is a file on it.
@@ -41,7 +41,7 @@ Where your domain is managed, add an **A record** for `env.example.com` that poi
 - Behind your own nginx, Caddy or load balancer: start it like this instead, and point your proxy at `http://127.0.0.1:8080`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/server.sh | sudo ENVX_PUBLIC_URL=https://env.example.com sh
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/server.sh | sudo ENVX_PUBLIC_URL=https://env.example.com sh
 ```
 
 ## 3. The first account
@@ -102,11 +102,11 @@ You can change a role at any time under *Console → People*. Rules for everybod
 They open the link in the mail and either choose a password or press *Continue with GitHub*. Then, once per computer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/cli.sh | sh
 envx login --server https://env.example.com     # the browser opens, one click
 ```
 
-On Windows, in PowerShell: `irm https://raw.githubusercontent.com/brittytino/envx/main/site/install.ps1 | iex`
+On Windows, in PowerShell: `irm https://raw.githubusercontent.com/brittytino/envx/main/install/cli.ps1 | iex`
 
 And in the repo:
 

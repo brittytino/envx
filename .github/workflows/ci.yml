@@ -28,14 +28,14 @@ jobs:
       - name: One-command server, with HTTPS and an update
         env: { ENVX_IMAGE: "envx:ci" }
         run: |
-          shellcheck site/*.sh
-          sh site/server.sh localhost && sh site/server.sh
+          shellcheck install/*.sh
+          sh install/server.sh localhost && sh install/server.sh
           for i in $(seq 1 15); do curl -fsk https://localhost/healthz && break; sleep 1; done
           curl -fsk https://localhost/api/config | grep '"setup_code":true'
       # the CPU type the AWS stack uses
       - run: docker build --platform linux/arm64 -t envx:arm . && test "$(docker image inspect -f '{{.Architecture}}' envx:arm)" = arm64
 
-  # The one-line installers on the landing page, on the systems people use them on. They download the latest release, so
+  # The one-line installers, on the systems people use them on. They download the latest release, so
   # when one is being made they wait until its files are there.
   installers:
     needs: release
@@ -46,10 +46,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - if: runner.os != 'Windows'
-        run: sh site/install.sh && ~/.local/bin/envx version
+        run: sh install/cli.sh && ~/.local/bin/envx version
       - if: runner.os == 'Windows'
         shell: powershell
-        run: Get-Content -Raw site/install.ps1 | Invoke-Expression; envx version
+        run: Get-Content -Raw install/cli.ps1 | Invoke-Expression; envx version
 
   release:
     needs: [test, image]

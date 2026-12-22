@@ -1,8 +1,8 @@
 # envx
 
-![Three Renaissance scholars crowded around a glowing laptop, with the words One .env for everyone](site/og.jpg)
+![Three Renaissance scholars crowded around a glowing laptop, with the words One .env for everyone](docs/cover.jpg)
 
-[Website](https://brittytino.github.io/envx/) · **[Getting started](docs/GETTING-STARTED.md)** · [Deploy on AWS](docs/DEPLOY-AWS.md) · [For admins](docs/ADMIN.md) · [GitHub](docs/GITHUB.md) · [Hosting providers](docs/HOSTING.md) · [Claude](docs/CLAUDE-CONNECTOR.md) · [Commands](docs/CLI.md)
+**[Getting started](docs/GETTING-STARTED.md)** · [Deploy on AWS](docs/DEPLOY-AWS.md) · [For admins](docs/ADMIN.md) · [GitHub](docs/GITHUB.md) · [Hosting providers](docs/HOSTING.md) · [Claude](docs/CLAUDE-CONNECTOR.md) · [Commands](docs/CLI.md)
 
 **One .env for everyone: your team, your servers and your builds. Free, open source, one small program you host yourself.**
 
@@ -58,13 +58,13 @@ Not there: SAML, SCIM, custom roles, dynamic secrets, several servers sharing on
 
 **AWS, from your browser.** Open [CloudShell](https://console.aws.amazon.com/cloudshell/home) in the AWS console and paste:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/aws.sh | sh
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/aws.sh | sh
 ```
 It asks for a domain, shows the cost, creates one separate stack and prints your private setup link. Details: [docs/DEPLOY-AWS.md](docs/DEPLOY-AWS.md).
 
 **Any server with Docker.** HTTPS included:
 ```bash
-curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/server.sh | sh -s -- env.example.com
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/server.sh | sh -s -- env.example.com
 ```
 Leave the domain out to try it on your own computer at `http://localhost:8080`. For both, run the same command again to update.
 
@@ -77,15 +77,21 @@ Leave the domain out to try it on your own computer at `http://localhost:8080`. 
 
 The first account becomes the administrator. Everyone else joins by invite. What comes next (domain, e-mail, GitHub sign-in, roles, invitations), step by step: **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)**.
 
+### It is yours
+
+Everything you need is in this repository. A server you run doesn't depend on us: no account, no license key, no telemetry, and nothing to unlock. Use it for yourself, your company or your clients.
+
+Want to change it? Fork it. When you publish a release in your fork, the same workflow puts the downloads and the Docker image (`ghcr.io/YOU/envx`) under your name. Make that package public once, then start it with `ENVX_IMAGE=ghcr.io/YOU/envx:latest` in front of `sh` for `server.sh`, or as `ImageUri` in the AWS stack.
+
 ## Quick start (your repo)
 
 Install the command (macOS, Linux):
 ```bash
-curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/cli.sh | sh
 ```
 Windows, in PowerShell:
 ```powershell
-irm https://raw.githubusercontent.com/brittytino/envx/main/site/install.ps1 | iex
+irm https://raw.githubusercontent.com/brittytino/envx/main/install/cli.ps1 | iex
 ```
 Both check the download's checksum. Or take a file from [Releases](https://github.com/brittytino/envx/releases).
 

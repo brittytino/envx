@@ -1,6 +1,6 @@
 #!/bin/sh
 # Puts envx on your own AWS account, or updates it. Paste into AWS CloudShell (the terminal icon in the AWS console):
-#   curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/aws.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/aws.sh | sh
 # It creates ONE CloudFormation stack and touches nothing else. Optional: ENVX_DOMAIN, ENVX_STACK, AWS_REGION, ENVX_YES=1.
 set -eu
 main() {

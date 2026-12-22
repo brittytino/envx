@@ -25,7 +25,7 @@ Rough cost: a t4g.micro, 20 GB of disk, one public IPv4 address and two secrets,
 2. Paste:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/aws.sh | sh
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/install/aws.sh | sh
 ```
 
 It shows the account, region and cost, asks for your domain, and creates nothing until you type `y`. After 5 to 10 minutes it prints the DNS record to add and the private link for your administrator account. Then turn on two-factor under **Account**.
