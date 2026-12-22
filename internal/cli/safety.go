@@ -9,71 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 )
-
-// ---------- change requests ----------
-
-func cmdChanges(args []string) {
-	c := newCommon("changes")
-	pos := c.parse(args)
-	p := c.project()
-	if len(pos) == 2 {
-		path := p.path("/changes/" + pos[1])
-		switch pos[0] {
-		case "show":
-			var d struct {
-				Set       map[string]string
-				Delete    []string
-				Replace   bool
-				CreatedBy string `json:"created_by"`
-				Status    string
-			}
-			check(p.cl.do("GET", path, nil, &d))
-			fmt.Printf("%s, requested by %s\n", d.Status, d.CreatedBy)
-			keys := make([]string, 0, len(d.Set))
-			for k := range d.Set {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				fmt.Printf("  set    %s=%s\n", k, d.Set[k])
-			}
-			for _, k := range d.Delete {
-				fmt.Printf("  delete %s\n", k)
-			}
-			if d.Replace {
-				fmt.Println("  delete everything else in this scope")
-			}
-			return
-		case "approve", "reject":
-			check(p.cl.do("POST", path+"/"+pos[0], nil, nil))
-			fmt.Println("Done:", pos[0])
-			return
-		}
-	}
-	if len(pos) != 0 {
-		fail("usage: envx changes [show|approve|reject <id>]")
-	}
-	var out struct {
-		Changes []struct {
-			ID, Env, Service, Summary, Status string
-			CreatedBy                         string `json:"created_by"`
-		}
-	}
-	check(p.cl.do("GET", p.path("/changes"), nil, &out))
-	n := 0
-	for _, x := range out.Changes {
-		if x.Status == "pending" {
-			n++
-			fmt.Printf("%s  %s · %s  %s  (by %s)\n", x.ID, x.Env, firstNonEmpty(x.Service, "shared"), x.Summary, x.CreatedBy)
-		}
-	}
-	if n == 0 {
-		fmt.Println("No changes are waiting for approval.")
-	}
-}
 
 // ---------- leak scan ----------
 
@@ -101,46 +38,55 @@ func looksSecret(v string) bool {
 	return h >= 3
 }
 
-func cmdScan(args []string) int {
-	c := newCommon("scan")
-	var history bool
-	c.fs.BoolVar(&history, "history", false, "")
-	c.parse(args)
-	p := c.project()
-	var meta struct {
-		Envs []struct {
-			Slug    string
-			CanRead bool `json:"can_read"`
+func longestLine(v string) string {
+	best := ""
+	for _, l := range strings.Split(v, "\n") {
+		if l = strings.TrimSpace(l); len(l) > len(best) {
+			best = l
 		}
-		Services []struct{ Name string }
 	}
-	check(p.cl.do("GET", p.path(""), nil, &meta))
+	return best
+}
+
+func cmdScan(args []string) {
+	c := newScoped()
+	var history bool
+	c.opt(&history, "history", "", "also everything that was ever committed")
+	c.none(args)
+	p := c.project()
+	meta := p.detail()
 	values := map[string]string{} // value -> label
-	for _, e := range meta.Envs {
-		if !e.CanRead {
-			fmt.Fprintf(os.Stderr, "note: no access to %s, its values are not checked\n", e.Slug)
+	for _, e := range meta.rows("envs") {
+		env := e.str("slug")
+		if !e.is("can_read") {
+			note("no access to %s, its values are not checked", env)
 			continue
 		}
-		for _, svc := range append([]struct{ Name string }{{""}}, meta.Services...) {
-			for k, v := range p.export(e.Slug, svc.Name) {
+		services := []string{""}
+		for _, s := range meta.rows("services") {
+			services = append(services, s.str("name"))
+		}
+		for _, svc := range services {
+			m, _ := p.export(env, svc, false)
+			for _, k := range mapKeys(m) {
+				v := longestLine(m[k]) // files are searched line by line
 				if _, seen := values[v]; !seen && looksSecret(v) {
-					values[v] = k + " (" + e.Slug + ")"
+					values[v] = k + " (" + env + ")"
 				}
 			}
 		}
 	}
 	git := func(a ...string) *exec.Cmd {
-		cmd := exec.Command("git", a...)
-		cmd.Dir = p.root
+		cmd := git(p.root, a...)
 		cmd.Stderr = os.Stderr
 		return cmd
 	}
 	hits := 0
 	report := func(where string, line []byte) {
-		for v, label := range values {
+		for _, v := range mapKeys(values) {
 			if bytes.Contains(line, []byte(v)) {
 				hits++
-				fmt.Printf("LEAK  %-40s %s\n", where, label)
+				fmt.Printf("LEAK  %-40s %s\n", clean(where), values[v])
 			}
 		}
 	}
@@ -189,9 +135,8 @@ func cmdScan(args []string) int {
 		}
 	}
 	if hits > 0 {
-		fmt.Printf("\n%d leak(s) found. Change those values at their provider first; deleting the line is not enough.\n", hits)
-		return 1
+		fmt.Printf("\n%s found. Change those values at their provider first; deleting the line is not enough.\n", plural(hits, "leak"))
+		exit(1)
 	}
-	fmt.Printf("No leaks found (%d values checked).\n", len(values))
-	return 0
+	fmt.Printf("No leaks found (%s checked).\n", plural(len(values), "value"))
 }
