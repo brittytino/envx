@@ -17,7 +17,6 @@ import (
 	"net/http"
 	"net/smtp"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 )
@@ -284,12 +283,18 @@ func (a *App) handleReset(w http.ResponseWriter, r *http.Request, p *Principal) 
 	if err := a.setPassword(uid, in.Password); err != nil {
 		return err
 	}
-	a.db.Exec(`UPDATE users SET email_verified=1 WHERE id=?`, uid) // the link only went to their mailbox
+	if !strings.HasPrefix(in.Token, shownReset+"_") {
+		a.db.Exec(`UPDATE users SET email_verified=1 WHERE id=?`, uid) // the link only went to their mailbox
+	}
 	a.db.QueryRow(`SELECT email FROM users WHERE id=?`, uid).Scan(&email)
 	a.auditUser(p, &User{ID: uid, Email: email}, "user.password.reset", email, "")
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }
+
+// shownReset starts the reset links that an administrator sees and passes on. Using one proves nothing about the
+// person's mailbox.
+const shownReset = "envxa"
 
 // setPassword changes the password and signs the user out everywhere.
 func (a *App) setPassword(uid, pw string) error {
@@ -377,54 +382,4 @@ func (a *App) sendMail(to, subject, body string) error {
 		return err
 	}
 	return c.Quit()
-}
-
-// ---------- operator commands (run on the server: `envx admin …`) ----------
-
-func Admin(cfg Config, args []string) error {
-	usage := errors.New("usage:\n  envx admin reset-password <email>   print a new temporary password (also turns off 2FA)\n  envx admin backup <file>            write a consistent copy of the database\n  envx admin test-email <address>     check the SMTP settings")
-	if len(args) != 2 {
-		return usage
-	}
-	a, _, err := New(cfg, os.DirFS("."))
-	if err != nil {
-		return err
-	}
-	defer a.db.Close()
-	switch args[0] {
-	case "reset-password":
-		var uid string
-		if a.db.QueryRow(`SELECT id FROM users WHERE email=?`, strings.ToLower(args[1])).Scan(&uid) != nil {
-			return fmt.Errorf("no account with the email %s", args[1])
-		}
-		pw := newID()
-		if err := a.setPassword(uid, pw); err != nil {
-			return err
-		}
-		if err := a.clear2FA(uid); err != nil {
-			return err
-		}
-		a.audit(&Principal{Tok: &Token{Name: "operator"}}, "", "", "user.password.reset", args[1], "server console")
-		fmt.Printf("Temporary password for %s: %s\nThey were signed out everywhere. Ask them to change it under Account.\n", args[1], pw)
-	case "backup":
-		if _, err := os.Stat(args[1]); err == nil {
-			return fmt.Errorf("%s already exists", args[1])
-		}
-		if _, err := a.db.Exec(`VACUUM INTO ?`, args[1]); err != nil {
-			return err
-		}
-		os.Chmod(args[1], 0o600)
-		fmt.Printf("Database copied to %s. You also need the master key to read it.\n", args[1])
-	case "test-email":
-		if !a.emailEnabled() {
-			return errors.New("set ENVX_SMTP_URL, ENVX_SMTP_FROM and ENVX_PUBLIC_URL first")
-		}
-		if err := a.sendMail(args[1], "envx test", "E-mail from envx works.\n"); err != nil {
-			return err
-		}
-		fmt.Println("Sent.")
-	default:
-		return usage
-	}
-	return nil
 }

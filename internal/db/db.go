@@ -455,7 +455,7 @@ func Open(dataDir string) (*sql.DB, error) {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, err
 	}
-	dsn := "file:" + filepath.Join(dataDir, "envx.db") +
+	dsn := fileURI(filepath.Join(dataDir, File)) +
 		"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_txlock=immediate"
 	d, err := sql.Open("sqlite", dsn)
 	if err != nil {

@@ -69,9 +69,11 @@ func (a *App) auditWith(p *Principal, orgID, projID, action, target, detail stri
 		return tx.Commit()
 	}()
 	if err != nil {
+		a.ops.metrics.auditErrors.Add(1)
 		log.Printf("audit: %v", err)
 		return errAudit
 	}
+	a.ops.metrics.event(e)
 	a.alert(e)
 	return nil
 }
@@ -215,6 +217,11 @@ func (a *App) handleAudit(w http.ResponseWriter, r *http.Request, p *Principal) 
 	if err != nil {
 		return err
 	}
+	return a.listAudit(w, r, p, org)
+}
+
+// listAudit answers with one page of an organization's events, or all of them as a file.
+func (a *App) listAudit(w http.ResponseWriter, r *http.Request, p *Principal, org *Org) error {
 	where, args, err := a.auditFilter(org.ID, r)
 	if err != nil {
 		return err

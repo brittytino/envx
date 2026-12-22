@@ -5,44 +5,29 @@ package vault
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
-	"strings"
 )
 
-type Vault struct{ master []byte }
-
-// Load reads the master key from ENVX_MASTER_KEY (base64, 32 bytes) or from
-// <dataDir>/master.key, generating the file on first run.
-func Load(dataDir string) (*Vault, error) {
-	if s := strings.TrimSpace(os.Getenv("ENVX_MASTER_KEY")); s != "" {
-		k, err := base64.StdEncoding.DecodeString(s)
-		if err != nil || len(k) != 32 {
-			return nil, errors.New("ENVX_MASTER_KEY must be 32 random bytes, base64-encoded (generate with: envx keygen)")
-		}
-		return &Vault{master: k}, nil
-	}
-	path := filepath.Join(dataDir, "master.key")
-	if b, err := os.ReadFile(path); err == nil {
-		k, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(b)))
-		if err != nil || len(k) != 32 {
-			return nil, fmt.Errorf("%s is corrupt", path)
-		}
-		return &Vault{master: k}, nil
-	}
-	k := make([]byte, 32)
-	if _, err := rand.Read(k); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(path, []byte(base64.StdEncoding.EncodeToString(k)+"\n"), 0o600); err != nil {
-		return nil, err
-	}
-	return &Vault{master: k}, nil
+// Vault holds one master key and remembers where it came from.
+type Vault struct {
+	master []byte
+	id     string
+	Origin Origin
 }
+
+func newVault(master []byte, o Origin) *Vault {
+	m := hmac.New(sha256.New, master)
+	m.Write([]byte("envx-key-id"))
+	return &Vault{master: master, id: hex.EncodeToString(m.Sum(nil)[:5]), Origin: o}
+}
+
+// ID tells keys apart without giving anything about them away. It is safe to print and to store.
+func (v *Vault) ID() string { return v.id }
 
 // GenerateKey returns a fresh base64 master key.
 func GenerateKey() string {
@@ -57,8 +42,12 @@ func (v *Vault) NewDEK() (plain, wrapped []byte, err error) {
 	if _, err = rand.Read(plain); err != nil {
 		return
 	}
-	wrapped, err = Seal(v.master, plain, []byte("envx-dek"))
+	wrapped, err = v.WrapDEK(plain)
 	return
+}
+
+func (v *Vault) WrapDEK(plain []byte) ([]byte, error) {
+	return Seal(v.master, plain, []byte("envx-dek"))
 }
 
 func (v *Vault) UnwrapDEK(wrapped []byte) ([]byte, error) {
