@@ -1,0 +1,126 @@
+'use strict';
+/* Signing in, your own account, and approving a terminal. */
+
+function authCard(title, sub, fields, submitLabel, onSubmit, footer, extra) {
+  const err = h('div', { class: 'err', role: 'alert' });
+  const form = h('form', { onsubmit: async (e) => {
+    e.preventDefault(); err.textContent = '';
+    const b = form.querySelector('button[type=submit]'); b.disabled = true;
+    try { await onSubmit(); } catch (x) { err.textContent = x.message; } finally { b.disabled = false; }
+  } }, fields, err, h('button', { class: 'primary full', type: 'submit' }, submitLabel));
+  return h('div', { class: 'first' }, h('div', { class: 'art', 'aria-hidden': 'true' }, h('img', { src: 'art.webp', alt: '' }), h('p', null, 'One .', h('em', null, 'en'), 'v for everyone')), h('main', { class: 'desk' },
+    h('h1', null, title), h('p', { class: 'muted' }, sub), extra || null, form, h('p', { class: 'small muted' }, footer)));
+}
+// The other ways to sign in, above the form.
+function otherWays(invite) {
+  const start = (kind) => () => { const i = typeof invite === 'function' ? invite() : invite; location.href = `/api/auth/${kind}/start` + (i ? '?invite=' + enc(i) : ''); };
+  const ways = [S.cfg.sso ? h('button', { type: 'button', class: 'full', onclick: start('sso') }, 'Continue with ' + S.cfg.sso.name) : null, S.cfg.github ? h('button', { type: 'button', class: 'full', onclick: start('github') }, 'Continue with GitHub') : null].filter(Boolean);
+  return ways.length ? h('div', { class: 'stack ways' }, ways, h('div', { class: 'muted small' }, 'or use your e-mail')) : null;
+}
+async function signedIn() {
+  await loadMe(); const next = sessionStorage.getItem('envx.next'); sessionStorage.removeItem('envx.next'); go(next || '/'); if (location.hash === '#' + (next || '/')) route();
+}
+
+async function pageLogin(query) {
+  if (query.get('otp')) return pageOTP(query.get('otp'));
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true }), pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const otp = h('input', { class: 'mono', autocomplete: 'one-time-code', placeholder: '123456 or a recovery code' });
+  const otpBox = h('div', { hidden: true }, field('Two-factor code', otp));
+  const flash = query.get('error') ? h('div', { class: 'err', role: 'alert' }, sentence(query.get('error'))) : null;
+  mount(authCard('Sign in', 'Welcome back.', h('div', null, field('E-mail', email), field('Password', pass), otpBox), 'Sign in', async () => {
+    try { await api('POST', '/auth/login', { email: email.value, password: pass.value, otp: otp.value }); } catch (e) { if (e.otp) { otpBox.hidden = false; otp.focus(); } throw e; }
+    await signedIn();
+  }, h('span', null, S.cfg.email ? [linkTo('/forgot', 'Forgot password?'), ' · '] : null, S.cfg.signup === 'open' ? ['No account? ', linkTo('/signup', 'Create one')] : 'Accounts are created by invitation.'), h('div', null, flash, otherWays(null))));
+}
+// The second step after GitHub or single sign-on, for accounts with two-factor.
+function pageOTP(ticket) {
+  const code = h('input', { class: 'mono', autocomplete: 'one-time-code', required: true, placeholder: '123456 or a recovery code' });
+  mount(authCard('One more step', 'Enter the code from your authenticator app.', field('Two-factor code', code), 'Sign in', async () => { await api('POST', '/auth/otp', { ticket, code: code.value }); await signedIn(); }, linkTo('/login', 'Start again')));
+  code.focus();
+}
+function pageForgot() {
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true });
+  mount(authCard('Reset password', 'We will e-mail you a link.', field('E-mail', email), 'Send link', async () => {
+    await api('POST', '/auth/forgot', { email: email.value });
+    mount(h('div', { class: 'narrow' }, h('h1', null, 'Check your inbox'), h('p', null, 'If that address has an account, a reset link is on its way. It works for one hour.'), linkBtn('/login', 'Back to sign in')));
+  }, linkTo('/login', 'Back to sign in')));
+}
+function pageReset(token) {
+  const pass = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10, placeholder: 'At least 10 characters' });
+  mount(authCard('Choose a new password', 'This signs you out on every device.', field('New password', pass), 'Save password', async () => {
+    await api('POST', '/auth/reset', { token, password: pass.value }); S.me = null; toast('Password changed. Sign in with it now.'); go('/login');
+  }, linkTo('/login', 'Back to sign in')));
+}
+
+async function pageSignup(inviteToken, query) {
+  let invite = null;
+  if (inviteToken) { try { invite = await api('GET', '/invites/' + enc(inviteToken)); } catch (e) { return mount(h('div', { class: 'narrow' }, h('h1', null, 'This invite doesn’t work'), h('p', null, e.message + '. Ask for a new one.'))); } }
+  if (invite && S.me) { // already signed in: just accept
+    if (S.me.user.email.toLowerCase() !== invite.email.toLowerCase()) return mount(layout(null, h('div', { class: 'blank' }, h('h1', null, 'This invite is for somebody else'), h('p', null, `It was sent to ${invite.email}, and you are signed in as ${S.me.user.email}.`), btn('Sign in as ' + invite.email, () => signOut('/join/' + inviteToken), 'primary'))));
+    try { const r = await api('POST', '/invites/' + enc(inviteToken) + '/accept'); await loadMe(); toast('You joined ' + invite.org); return go('/o/' + r.org); } catch (e) { return mount(layout(null, blocked(e))); }
+  }
+  if (invite && invite.has_account) {
+    sessionStorage.setItem('envx.next', '/join/' + inviteToken);
+    return mount(h('div', { class: 'narrow' }, h('h1', null, 'Join ' + invite.org), h('p', null, 'You already have an account for ', h('b', null, invite.email), '. Sign in to accept.'), linkBtn('/login', 'Sign in', null, 'primary')));
+  }
+  const first = S.cfg.first_run;
+  if (!invite && !first && S.cfg.signup !== 'open') return go('/login');
+  const name = h('input', { autocomplete: 'name' }), email = h('input', { type: 'email', autocomplete: 'username', required: true, value: invite ? invite.email : '', readOnly: !!invite });
+  const pass = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10, placeholder: 'At least 10 characters' });
+  const code = first && S.cfg.setup_code ? h('input', { class: 'mono', required: true, autocomplete: 'off', value: (query && query.get('code')) || '' }) : null;
+  mount(authCard(first ? 'Set up envx' : invite ? 'Join ' + invite.org : 'Create account', first ? 'The first account becomes the administrator of this server.' : invite ? `You were invited as ${invite.role}.` : 'Free and open source.',
+    h('div', null, code ? field('Setup code', code, 'It is in the link that the installer printed.') : null, field('Name', name), field('E-mail', email), field('Password', pass)), 'Create account', async () => {
+      await api('POST', '/auth/signup', { name: name.value, email: email.value, password: pass.value, invite: code ? code.value.trim() : inviteToken || '' }); S.cfg.first_run = false; await signedIn();
+    }, h('span', null, 'Already have an account? ', linkTo('/login', 'Sign in')), otherWays(() => (code ? code.value.trim() : inviteToken))));
+}
+
+// ---------- approve a terminal login (envx login --web) ----------
+async function pageCliApprove(query) {
+  const code = (query.get('code') || '').toUpperCase();
+  const show = (...x) => mount(layout(null, h('div', { class: 'blank' }, ...x)));
+  if (!code) {
+    const c = h('input', { class: 'mono code', placeholder: 'ABCD-1234', autocomplete: 'off', autocapitalize: 'characters', maxlength: 9 });
+    return show(h('h1', null, 'Sign in a terminal'), h('p', null, 'Type the code that your terminal shows.'), h('form', { onsubmit: (e) => { e.preventDefault(); go('/cli?code=' + enc(c.value.trim())); } }, field('Code', c), h('button', { type: 'submit', class: 'primary' }, 'Continue')));
+  }
+  let d; try { d = await api('GET', '/auth/cli/info?code=' + enc(code)); } catch (e) { return show(h('h1', null, 'That code doesn’t work'), h('p', null, e.message + '. Codes work for a few minutes.'), linkBtn('/cli', 'Type another code')); }
+  show(h('h1', null, 'Sign in this terminal?'), h('p', null, 'It gets the same access as you, ', h('b', null, S.me.user.email), '. Only go on if you started this yourself and your terminal shows the same code.'), h('pre', { class: 'code' }, code),
+    h('dl', { class: 'facts' }, h('div', null, h('dt', null, 'Computer'), h('dd', null, d.device)), h('div', null, h('dt', null, 'Address'), h('dd', null, d.ip, d.ip === d.your_ip ? h('span', { class: 'muted small block' }, 'the same as yours') : h('span', { class: 'warned small' }, icon('warn'), `not yours (${d.your_ip})`))), h('div', null, h('dt', null, 'Started'), h('dd', null, when(d.started)))),
+    h('div', { class: 'row' }, btn('Yes, sign it in', async () => { await api('POST', '/auth/cli/approve', { user_code: code }); show(h('h1', null, 'Done'), h('p', null, 'Go back to your terminal. It is signed in.'), h('a', { class: 'btn', href: '#/' }, 'Open envx')); }, 'primary'), h('a', { class: 'btn', href: '#/' }, 'No, cancel')));
+}
+
+// ---------- your account ----------
+function twoFactor() {
+  const box = h('div'), code = () => h('input', { class: 'mono', autocomplete: 'one-time-code', placeholder: '123456' });
+  const draw = () => {
+    if (S.me.two_factor) {
+      const c = code();
+      return box.replaceChildren(h('p', null, h('span', { class: 'yes' }, icon('check')), ' It is on. When you sign in with your password, envx asks for a code.'), h('details', null, h('summary', null, 'Turn it off'), field('A current code, or a recovery code', c), btn('Turn off', async () => { await api('POST', '/me/2fa/disable', { code: c.value }); S.me.two_factor = false; toast('Two-factor is off'); draw(); }, 'danger')));
+    }
+    box.replaceChildren(h('p', null, 'A code from an app on your phone, next to your password. Even a stolen password doesn’t open your account then.'), btn('Set it up', async () => {
+      const r = await api('POST', '/me/2fa/setup'), c = code();
+      box.replaceChildren(h('p', null, '1. Add this key to your authenticator app, or ', h('a', { href: r.uri }, 'open the app'), ' if you are on your phone.'), command(r.secret.match(/.{1,4}/g).join(' ')), field('2. Type the code it shows', c), btn('Turn on', async () => {
+        const x = await api('POST', '/me/2fa/enable', { code: c.value }); await loadMe(); draw();
+        modal('Save your recovery codes', h('div', null, h('p', null, 'If you lose your phone, each of these lets you in once. Keep them somewhere else than your phone. They are not shown again.'), h('pre', { class: 'mono' }, x.recovery_codes.join('\n'))), (close) => [btn('Copy', () => copy(x.recovery_codes.join('\n')), '', 'copy'), h('button', { type: 'button', class: 'primary', onclick: close }, 'I saved them')]);
+      }, 'primary')); c.focus();
+    }, 'primary'));
+  };
+  draw(); return box;
+}
+async function pageAccount() {
+  const cur = h('input', { type: 'password', autocomplete: 'current-password' }), nw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 10 characters' });
+  const ids = await api('GET', '/me/identities'), again = () => pageAccount(), has = (p) => ids.identities.some((i) => i.provider === p), ssoIn = ids.identities.some((i) => i.provider !== 'github');
+  const link = (kind) => async () => { location.href = (await api('POST', '/me/identities/' + kind)).url; };
+  const devices = h('div'), drawDevices = async () => {
+    const { sessions } = await api('GET', '/me/sessions');
+    devices.replaceChildren(table(['Device', 'Signed in with', 'Last used', ''], sessions.map((s) => [h('div', null, h('b', null, s.kind === 'cli' ? 'Terminal' : 'Browser'), s.current ? [' ', pill('this one', 'gray')] : null, h('div', { class: 'muted small wrapany' }, s.name)), s.method || '—', h('div', null, when(s.last_used || s.created_at), s.ip ? h('div', { class: 'muted small' }, s.ip) : null), s.current ? '' : btn('Sign out', async () => { await api('DELETE', '/me/sessions/' + s.id); drawDevices(); }, 'sm danger')])));
+  };
+  mount(layout(null, h('div', { class: 'row head' }, h('div', { class: 'grow' }, h('h1', null, S.me.user.name || 'Account'), h('p', { class: 'muted' }, S.me.user.email)), btn('Sign out', () => signOut())),
+    section('Two-factor', null, null, twoFactor()),
+    ids.identities.length || ids.github || S.cfg.sso ? section('Other ways to sign in', null, null, table(['Account', 'Connected', ''], ids.identities.map((i) => [h('div', null, h('b', null, i.name), h('div', { class: 'muted small' }, i.login)), when(i.created_at), btn('Disconnect', async () => { await api('DELETE', '/me/identities/' + enc(i.provider)); again(); }, 'sm danger')]), 'None. You use your password.'),
+      h('div', { class: 'row', style: 'margin-top:1rem' }, ids.github && !has('github') ? btn('Connect GitHub', link('github')) : null, S.cfg.sso && !ssoIn ? btn('Connect ' + S.cfg.sso.name, link('sso')) : null)) : null,
+    section(ids.has_password ? 'Password' : 'Set a password', ids.has_password ? null : 'You sign in with another account. A password is a second way in.', null, h('form', { class: 'narrowform', onsubmit: async (e) => { e.preventDefault(); try { await api('POST', '/me/password', { current: cur.value, new: nw.value }); toast('Saved. Your other devices are signed out.'); again(); } catch (x) { fail(x); } } },
+      h('input', { type: 'email', autocomplete: 'username', value: S.me.user.email, hidden: true }), ids.has_password ? field('Current password', cur) : null, field('New password', nw), h('button', { type: 'submit' }, 'Save password'))),
+    section('Signed-in devices', null, null, devices),
+    section('Terminal', 'Install the envx command, run this, and approve it in your browser.', null, command(`envx login --web --server ${location.origin}`), h('p', { class: 'small' }, linkTo('/cli', 'Type a code by hand')))));
+  drawDevices().catch(fail);
+}

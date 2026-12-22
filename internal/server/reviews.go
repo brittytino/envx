@@ -268,6 +268,13 @@ func (a *App) handleReviewGet(w http.ResponseWriter, r *http.Request, p *Princip
 		writeRows(c, reviewTable(v, items))
 		return c.Error()
 	}
+	admins, err := a.adminCount(org.ID)
+	if err != nil {
+		return err
+	}
+	for _, it := range items {
+		it.Self = it.Self && admins > 1 // with nobody else there, the only admin may keep their own access
+	}
 	writeJSON(w, 200, map[string]any{"review": v, "items": items})
 	return nil
 }
@@ -281,6 +288,11 @@ func reviewTable(v *review, items []*reviewItem) [][]string {
 }
 
 // PATCH {items: [ids], decision: keep|remove|"", note}
+func (a *App) adminCount(orgID string) (n int, err error) {
+	err = a.db.QueryRow(`SELECT COUNT(*) FROM members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.role IN ('admin','owner') AND u.disabled=0`, orgID).Scan(&n)
+	return
+}
+
 func (a *App) handleReviewDecide(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	org, role, v, err := a.loadReview(p, r)
 	if err != nil {
@@ -307,8 +319,8 @@ func (a *App) handleReviewDecide(w http.ResponseWriter, r *http.Request, p *Prin
 	for _, it := range items {
 		by[it.ID] = it
 	}
-	var admins int
-	if err := a.db.QueryRow(`SELECT COUNT(*) FROM members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.role IN ('admin','owner') AND u.disabled=0`, org.ID).Scan(&admins); err != nil {
+	admins, err := a.adminCount(org.ID)
+	if err != nil {
 		return err
 	}
 	who, at := p.User.Email, now()
