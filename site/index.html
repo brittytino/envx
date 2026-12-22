@@ -105,6 +105,9 @@ pre,code{font:14px/1.7 var(--mono)}pre{overflow-x:auto}
 .shots{position:relative;margin-top:clamp(40px,5vw,72px);padding:0 19% 4% 0}
 .shots img{display:block;width:100%;height:auto;border:1px solid var(--ink)}
 .shots img+img{position:absolute;right:0;bottom:0;width:22%}
+.wide{display:block;width:100%;height:auto;border:1px solid var(--ink);margin-top:clamp(40px,5vw,72px)}
+.many{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(24px,3vw,48px);margin-top:clamp(40px,4vw,64px)}.many li{border-top:1px solid;padding-top:16px}.many h3{font:400 clamp(24px,2vw,30px)/1.1 var(--serif);margin-bottom:8px}
+@media(max-width:1100px){.many{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:480px){.many{grid-template-columns:minmax(0,1fr)}}
 .sides{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,72px);margin-top:clamp(40px,5vw,72px)}
 .sides li{border-top:1px solid;padding:16px 0}.sides h3{margin-bottom:18px}
 .red{background:var(--red);color:var(--bone)}
@@ -195,7 +198,7 @@ envx run -- npm run dev</pre></li>
     <li><h3>A key is replaced</h3><p>Change it once. Everyone has it the next time they start, and GitHub Actions is updated within seconds.</p><pre>envx set STRIPE_KEY</pre></li>
     <li><h3>One repo, five services</h3><p>Shared values live in one place. Each service overrides only what differs, chosen by the folder you are in.</p><pre>cd apps/api
 envx run -- npm start</pre></li>
-    <li><h3>Someone leaves</h3><p>Remove them and their access ends at once. The log shows which environments they opened, so you know what to replace.</p><pre>Members → Remove</pre></li>
+    <li><h3>Someone leaves</h3><p>Remove them and their access ends at once. You get the list of values they have seen, so you know exactly what to replace.</p><pre>People → Remove</pre></li>
     <li><h3>A secret lands in git</h3><p>The scanner looks for your real values, in the code and in every old commit.</p><pre>envx scan --history</pre></li>
   </ol>
 </section>
@@ -206,11 +209,27 @@ envx run -- npm start</pre></li>
   <div class="shots"><img src="app.png" width="2360" height="1520" loading="lazy" alt="The envx app: a project's dev variables, with a button to promote them to stage"><img src="phone.png" width="780" height="1520" loading="lazy" alt="Approving a change to main on a phone"></div>
 </section>
 
+<section class="paper sec" id="company" style="padding-top:0">
+  <h2 class="big">And when twenty people <em>become</em> two hundred</h2>
+  <p class="sub">What others keep for the enterprise plan is simply here. The admin runs all of it from one console.</p>
+  <img class="wide" src="console.webp" width="2560" height="1720" loading="lazy" alt="The console of an organization: how often variables were read, and a list of what needs attention first">
+  <ul class="many">
+    <li><h3>See what needs you</h3><p>Who reads what, which tokens never expire, which key is the same in dev and main. The most urgent comes first.</p></li>
+    <li><h3>Set the rules once</h3><p>Two-factor for everybody, allowed networks, a second person for main, tokens that expire.</p></li>
+    <li><h3>One company sign-in</h3><p>Okta, Entra ID, Google Workspace, Keycloak and others. Groups come along.</p></li>
+    <li><h3>Main for an afternoon</h3><p>People ask, say why, and get in for a few hours. Then the door closes by itself.</p></li>
+    <li><h3>CI with nothing to steal</h3><p>GitHub Actions and GitLab prove who they are. There is no token to store, leak or renew.</p></li>
+    <li><h3>Ready for the auditor</h3><p>Access reviews, a log that shows tampering, a live stream to your log system, and one ZIP of evidence.</p></li>
+    <li><h3>Undo for everything</h3><p>A 30-day trash, every old version, and any environment put back to how it was last Tuesday.</p></li>
+    <li><h3>Easy to look after</h3><p>Checked daily backups, key rotation and Prometheus metrics. Still one small program.</p></li>
+  </ul>
+</section>
+
 <section class="paper sec" id="security" style="padding-top:0">
   <h2 class="big">Plain answers about safety</h2>
   <div class="sides">
-    <div><h3 class="serif">What is protected</h3><ul><li>Every value is encrypted with AES-256-GCM, with a separate key for each project</li><li>Only admins can read main unless you change it</li><li>Two-factor sign-in, and a log of who read or changed what</li><li>It never reads your source code, and it doesn’t track you</li></ul></div>
-    <div><h3 class="serif">What you should know</h3><ul><li>The server can decrypt values, because it has to hand them out. It is not end-to-end encrypted</li><li>envx is young and has not had an outside security audit</li><li>You run it, so updates and backups are yours. The AWS setup takes daily backups for you</li><li>The machine has a price: roughly $12 to $14 a month on AWS, or nothing extra on a server you already have</li></ul></div>
+    <div><h3 class="serif">What is protected</h3><ul><li>Every value is encrypted with AES-256-GCM, with a separate key for each project</li><li>Only admins can read main unless you change it</li><li>Two-factor or your company’s sign-in, and a log of who read or changed what</li><li>It never reads your source code, and it doesn’t track you</li></ul></div>
+    <div><h3 class="serif">What you should know</h3><ul><li>The server can decrypt values, because it has to hand them out. It is not end-to-end encrypted</li><li>envx is young and has not had an outside security audit</li><li>You run it, so updates and backups are yours. envx makes a checked backup every day, but keep a copy somewhere else</li><li>There is no SAML, SCIM or custom role builder, and it is not SOC 2 certified</li><li>The machine has a price: roughly $12 to $14 a month on AWS, or nothing extra on a server you already have</li></ul></div>
   </div>
 </section>
 
@@ -238,7 +257,7 @@ envx run -- npm run dev</pre><div class="row"><p>The scan finds the .env files y
 </section>
 </main>
 <footer class="red foot">
-  <nav aria-label="Footer"><a href="https://github.com/brittytino/envx#readme">Docs</a><a href="https://github.com/brittytino/envx/blob/main/docs/DEPLOY-AWS.md">AWS guide</a><a href="https://github.com/brittytino/envx/blob/main/docs/GITHUB.md">GitHub guide</a><a href="https://github.com/brittytino/envx/releases">Downloads</a><a href="https://github.com/brittytino/envx/blob/main/LICENSE">MIT license</a><a href="#top">Back to the top</a></nav>
+  <nav aria-label="Footer"><a href="https://github.com/brittytino/envx#readme">Docs</a><a href="https://github.com/brittytino/envx/blob/main/docs/ADMIN.md">For admins</a><a href="https://github.com/brittytino/envx/blob/main/docs/DEPLOY-AWS.md">AWS guide</a><a href="https://github.com/brittytino/envx/blob/main/docs/GITHUB.md">GitHub guide</a><a href="https://github.com/brittytino/envx/releases">Downloads</a><a href="https://github.com/brittytino/envx/blob/main/LICENSE">MIT license</a><a href="#top">Back to the top</a></nav>
   <p class="clip" aria-hidden="true"><span><span class="w">One</span> <span class="w">.<em>en</em>v</span> <span class="w">for</span> <span class="w">everyone</span></span></p>
 </footer>
 

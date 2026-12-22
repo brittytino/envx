@@ -2,7 +2,7 @@
 
 ![Three Renaissance scholars crowded around a glowing laptop, with the words One .env for everyone](site/og.jpg)
 
-[Website](https://brittytino.github.io/envx/) · [Deploy on AWS](docs/DEPLOY-AWS.md) · [GitHub integration](docs/GITHUB.md)
+[Website](https://brittytino.github.io/envx/) · [Deploy on AWS](docs/DEPLOY-AWS.md) · [For admins](docs/ADMIN.md) · [GitHub](docs/GITHUB.md) · [Commands](docs/CLI.md)
 
 **One .env for everyone: your team, your servers and your builds. Free, open source, one small program you host yourself.**
 
@@ -26,9 +26,31 @@ envx run -- npm run dev        # variables are injected; nothing is written to d
 - **Safe changes.** Turn on approval for main: any member can propose a change, and an admin says yes. Get Slack/Discord/webhook notifications, and roll back any variable.
 - **`${REFERENCES}`** between variables: `DATABASE_URL=postgres://${DB_USER}@${DB_HOST}/app`. Write `$${X}` for a literal `${X}`.
 - **Leak scanner.** `envx scan --history` finds your *real* secret values in the repo and its git history.
+- **Your own values in dev.** Point `DATABASE_URL` at your laptop with `envx personal set`, without changing it for anybody else.
 - **Accounts done properly.** Two-factor sign-in with recovery codes, device list, password reset by e-mail.
 - **Mobile friendly.** The web UI is an installable PWA — check or fix a variable from your phone.
 - **Free. Forever.** MIT licensed. No billing, no telemetry, no feature paywall.
+
+## For organizations
+
+Things that usually sit behind an enterprise plan. Here they are part of the one free version. Guide: **[docs/ADMIN.md](docs/ADMIN.md)**.
+
+![The console: use, what needs attention, and every section an admin needs](docs/console.png)
+
+| | |
+|---|---|
+| **Overview** | Who and what reads your variables, and a short list of what to fix first |
+| **People** | Bulk invites, groups, guests, projects limited to a few people, "who can open what" |
+| **Temporary access** | Ask for main for a few hours, with a reason. It ends by itself |
+| **Leaving** | Remove somebody, and get the list of values they knew and you should replace |
+| **Rules** | Two-factor for all, single sign-on only, allowed networks, a second person for main, tokens that expire |
+| **Single sign-on** | OpenID Connect: Okta, Entra ID, Google Workspace, Keycloak… with groups |
+| **CI without tokens** | GitHub Actions and GitLab prove who they are. Nothing to store or leak |
+| **Records** | Searchable log with a tamper check, live stream to your log system, access reviews, evidence ZIP for auditors |
+| **Mistakes** | 30-day trash, and restoring an environment to any moment |
+| **Operations** | Checked daily backups, restore, key rotation, Prometheus metrics, readiness check |
+
+Not there: SAML, SCIM, custom roles, dynamic secrets, several servers sharing one database.
 
 ## Quick start (server)
 
@@ -91,6 +113,12 @@ envx run -- npm run dev
 | `envx changes [show \| approve \| reject <id>]` | Review changes to environments that need approval |
 | `envx login --web` | Sign in through the browser (works with GitHub accounts) |
 | `envx github connect \| add \| sync \| status` | Sync variables to GitHub Actions secrets |
+| `envx personal set KEY=VAL` | Your own value in dev, for you alone |
+| `envx access request -e main --reason …` | Ask for a locked environment for a while |
+| `envx trust add github acme/shop -e main` | Let CI in without a stored token |
+| `envx doctor` | Find out why something doesn't work |
+
+Every command with its flags: [docs/CLI.md](docs/CLI.md), or `envx help <command>`.
 
 Defaults: environment `dev` (override with `-e`, `ENVX_ENV` or `"environment"` in `.envx.json`). Production writes ask for confirmation in a terminal.
 
@@ -125,7 +153,9 @@ envx only ever updates or deletes secrets it created itself. Full guide: [docs/G
 
 ### CI (GitHub Actions example)
 
-Create a token: `envx token create --name github-actions -e main` and save it as the repository secret `ENVX_TOKEN`.
+**Without a stored token (best):** allow the repository once with `envx trust add github acme/shop -e main --ref refs/heads/main`, give the job `permissions: { id-token: write, contents: read }`, and leave `token` out below. [More](docs/ADMIN.md#ci-without-a-stored-token).
+
+**With a token:** `envx token create --name github-actions -e main`, saved as the repository secret `ENVX_TOKEN`.
 
 ```yaml
 - uses: actions/checkout@v5
@@ -145,12 +175,13 @@ Works for private repositories — the token is the only credential, and it can 
 
 | Role | Can |
 |---|---|
+| **guest** | open only the projects they were added to |
 | **viewer** | read environments whose *read* role allows it |
 | **member** | + create projects/services, write allowed environments |
 | **admin** | + manage environments, tokens, members, see the audit log |
 | **owner** | + manage owners |
 
-Each environment has a minimum *read* role and *write* role. Defaults: `dev` readable by everyone / writable by members, `stage` members, `main` **admins only**. Tokens are read-only and scoped.
+Each environment has a minimum *read* role and *write* role. Defaults: `dev` readable by everyone / writable by members, `stage` members, `main` **admins only**. Tokens are read-only and scoped. Groups, limited projects and temporary access are explained in [docs/ADMIN.md](docs/ADMIN.md).
 
 ## Security
 
@@ -173,12 +204,16 @@ Each environment has a minimum *read* role and *write* role. Defaults: `dev` rea
 | `ENVX_GITHUB_URL` / `ENVX_GITHUB_API` | github.com | for GitHub Enterprise Server |
 | `ENVX_SETUP_CODE` | – | must be entered to create the first account; set it on public servers |
 | `ENVX_SMTP_URL` / `ENVX_SMTP_FROM` | – | `smtp://user:pass@host:587` or `smtps://…:465`; enables invite e-mails and password reset (also needs `ENVX_PUBLIC_URL`) |
+| `ENVX_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` | – | single sign-on; easier to set in the web app under **Server** |
+| `ENVX_BACKUP_DIR` | off (`/data/backups` in Docker) | a checked copy of the database here every `ENVX_BACKUP_HOURS` (24), the last `ENVX_BACKUP_KEEP` (7) are kept |
+| `ENVX_METRICS_TOKEN` | – | turns on `/metrics` for Prometheus |
+| `ENVX_LOG_REQUESTS` | off | `1` writes a line per request |
 | `ENVX_ALLOW_PRIVATE_WEBHOOKS` | off | `1` allows webhooks to `http://` and private addresses |
 | `ENVX_TRUST_PROXY` | off | set `1` only behind a reverse proxy you control (trusts `X-Forwarded-For`) |
 
-On the server itself: `envx admin reset-password <email>` (also clears 2FA), `envx admin backup <file>` (safe while running), `envx admin test-email <address>`.
+On the server itself: `envx admin help`. For example `reset-password <email>`, `backup <file>` (safe while running), `verify`, `restore`, `rotate-key`, `test-email <address>`.
 
-CLI: `ENVX_SERVER`, `ENVX_TOKEN`, `ENVX_ENV`, `ENVX_SERVICE`.
+CLI: `ENVX_SERVER`, `ENVX_TOKEN`, `ENVX_PROJECT` (`org/project`), `ENVX_ENV`, `ENVX_SERVICE`.
 
 ## Develop
 

@@ -236,9 +236,9 @@ func inCI() bool {
 	return os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") == "true" || os.Getenv("GITLAB_CI") != ""
 }
 
-// connect finds the credential for a server. project ("org/project") and env let a CI job without a stored token
+// connect finds the credential for a server. project ("org/project"), env and svc let a CI job without a stored token
 // exchange its own identity for one.
-func (uc *userConfig) connect(t target, project, env string) *client {
+func (uc *userConfig) connect(t target, project, env, svc string) *client {
 	if t.url == "" {
 		fail("no server configured. Run: envx login")
 	}
@@ -257,7 +257,7 @@ func (uc *userConfig) connect(t target, project, env string) *client {
 			fail("ENVX_TOKEN isn't set. This job could prove who it is instead, but only to a server that the pipeline itself names, "+
 				"because a pull request can change %s. If the address there is right, set ENVX_SERVER=%s", projectFileName, t.url)
 		}
-		tok, err := keylessToken(t.url, project, env)
+		tok, err := keylessToken(t.url, project, env, svc)
 		check(err)
 		if tok != "" {
 			return newClient(t.url, tok)

@@ -1,9 +1,10 @@
 name: Setup envx
 description: Install the envx CLI and optionally export variables to the job (values are masked in logs).
 inputs:
-  version: { description: "Release tag such as v0.1.0, or latest", default: latest }
+  version: { description: "Release tag such as v0.3.0, or latest", default: latest }
   server: { description: "URL of your envx server", default: "" }
-  token: { description: "Read-only envx token (store it as a repository secret)", default: "" }
+  project: { description: "organization/project, if the job doesn't check out a repository with .envx.json", default: "" }
+  token: { description: "Read-only envx token. Leave it out if the project trusts this repository: then give the job the permission id-token: write", default: "" }
   env: { description: "Environment to export, dev, stage, main, or auto to choose by branch. Empty = only install the CLI", default: "" }
   service: { description: "Service (monorepo)", default: "" }
   working-directory: { description: "Folder at or below the one holding .envx.json", default: "." }
@@ -34,6 +35,7 @@ runs:
       env:
         ENVX_SERVER: ${{ inputs.server }}
         ENVX_TOKEN: ${{ inputs.token }}
+        ENVX_PROJECT: ${{ inputs.project }}
         ENVX_ENV: ${{ inputs.env }}
         ENVX_SERVICE: ${{ inputs.service }}
       run: envx pull --format github --stdout >> "$GITHUB_ENV"

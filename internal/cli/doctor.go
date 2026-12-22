@@ -135,7 +135,7 @@ func (d *doctor) signIn(uc *userConfig, t target, pf *projectFile) bool {
 		d.add("fix", "only %s names the server %s, so ENVX_TOKEN isn't sent there. If the address is right, set ENVX_SERVER=%s", projectFileName, t.url, t.url)
 		return false
 	}
-	cl := uc.connect(t, "", "")
+	cl := uc.connect(t, "", "", "")
 	var me row
 	err := cl.do("GET", "/api/me", nil, &me)
 	if status(err) == 403 && cl.fromEnv {

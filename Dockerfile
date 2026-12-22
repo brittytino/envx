@@ -16,8 +16,9 @@ COPY --from=build /out/envx /envx
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build --chown=65532:65532 /out/data /data
 USER 65532:65532
-ENV ENVX_DATA_DIR=/data ENVX_ADDR=:8080
+# a checked copy of the database every day, the last 7 are kept. Copy that folder to another machine as well
+ENV ENVX_DATA_DIR=/data ENVX_ADDR=:8080 ENVX_BACKUP_DIR=/data/backups
 VOLUME /data
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s CMD ["/envx", "healthcheck"]
+HEALTHCHECK --interval=30s --timeout=8s --start-period=20s CMD ["/envx", "healthcheck"]
 ENTRYPOINT ["/envx", "server"]

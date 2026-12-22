@@ -73,7 +73,7 @@ func cmdInit(args []string) {
 	root = cwd
 	uc := loadUserConfig()
 	t := chooseServer(c.server, existing, uc)
-	cl := uc.connect(t, "", "")
+	cl := uc.connect(t, "", "", "")
 	if pf.Server == "" || c.server != "" {
 		pf.Server = t.url
 	}

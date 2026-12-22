@@ -4,11 +4,18 @@ services:
     build: .
     # image: ghcr.io/brittytino/envx:latest
     restart: unless-stopped
+    stop_grace_period: 20s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports: ["8080:8080"]
     volumes: ["envx-data:/data"]
     environment:
       # ENVX_PUBLIC_URL: https://env.example.com   # used for invite links + secure cookies
       # ENVX_MASTER_KEY: ""                        # generate with: envx keygen (default: auto-generated inside the volume)
       ENVX_SIGNUP: invite                          # invite | open
+      # ENVX_BACKUP_DIR: /data/backups             # a checked copy every day, on by default in the image
+      # ENVX_TRUST_PROXY: "1"                      # behind nginx, Caddy or a load balancer, so the log shows real addresses
 volumes:
   envx-data:

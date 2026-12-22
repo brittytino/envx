@@ -260,7 +260,13 @@ func (a *App) backupOnce() (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	path := filepath.Join(dir, "envx-"+tag+"-"+time.Now().UTC().Format("20060102-150405")+".db")
+	at, path := time.Now().UTC(), ""
+	for ; ; at = at.Add(time.Second) { // "Back up now" can come right after a scheduled one
+		path = filepath.Join(dir, "envx-"+tag+"-"+at.Format("20060102-150405")+".db")
+		if _, err := os.Lstat(path); err != nil {
+			break
+		}
+	}
 	size, err := copyDatabase(a.ctx, a.db, path, func(c *sql.DB, schema int) error {
 		e, err := gatherEvidence(c, schema)
 		if err != nil {

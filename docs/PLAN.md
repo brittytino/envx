@@ -18,7 +18,7 @@ One idea: **the whole team (and CI) reads the same environment from one place, s
 - **AWS-hostable in total isolation**: its own stack, own VPC, own volume. Deleting the stack removes everything and touches nothing else.
 
 ### Non-goals (v1)
-Dynamic secrets, PKI, SSH certs, secret rotation engines, Kubernetes operator, SSO/SAML, billing. (Some are listed in the roadmap as later, optional work.)
+Dynamic secrets, PKI, SSH certs, secret rotation engines, Kubernetes operator, SAML, billing. (Some are listed in the roadmap as later, optional work.)
 
 ## 2. Concepts
 
@@ -126,7 +126,16 @@ Server, SQLite, encryption, auth, orgs/roles/invites, projects/services/environm
 - Passkeys (WebAuthn)
 - Backups to S3 (Litestream-style) as an option in the AWS stack
 
-**Phase 4 — Reach**
+**Phase 4 — Organizations (v0.3)** — guide in [ADMIN.md](ADMIN.md)
+- ✅ Console: use, what needs attention, people, groups, guests, limited projects, who can open what
+- ✅ Organization rules, temporary and emergency access, access reviews, evidence export
+- ✅ Single sign-on (OpenID Connect) with groups; CI without stored tokens (GitHub, GitLab, others)
+- ✅ Sealed activity log, live log stream, alerts
+- ✅ Trash, restoring to a moment, personal values, values to replace after somebody leaves
+- ✅ Server administration, checked backups, restore, key rotation, metrics, readiness
+- SAML, SCIM, custom roles
+
+**Phase 5 — Reach**
 - Integrations: Vercel/Netlify/Fly/Railway/Cloudflare push-sync, Docker/Compose helper, Kubernetes External-Secrets provider
 - Optional end-to-end-encrypted "vault mode"
 

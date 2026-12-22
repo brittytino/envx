@@ -35,12 +35,12 @@ GitHub Enterprise Server: also set `ENVX_GITHUB_URL=https://ghe.example.com` and
 | Situation | What happens |
 |---|---|
 | GitHub account already linked | Logged in. |
-| A **verified** GitHub email matches an existing envx account | The accounts are linked and the person is logged in. Unverified emails are **never** used to link. |
+| A GitHub email matches an existing envx account that isn't linked | Refused. Sign in with the password first, then connect GitHub under **Account**. This way nobody takes over an account through an address. |
 | New person, server is `invite` mode (default) | Must come through an **invite link** whose email is one of their verified GitHub emails. |
 | New person, server is `open` mode | Account is created. |
 | Very first user on a fresh server | Becomes the administrator. |
 
-GitHub sign-in relies on GitHub's own two-factor; envx's code is asked only for password sign-in. GitHub accounts have no password. To use the CLI, run `envx login --web`.
+If the account has two-factor in envx, its code is asked after GitHub as well. Accounts made through GitHub have no password. To use the CLI, run `envx login --web`.
 
 ### `envx login --web`
 
@@ -50,11 +50,11 @@ Works for everyone (GitHub or password accounts), and is the easiest way to log 
 $ envx login --web
 Open this page and sign in (GitHub or password):
 
-  https://env.example.com/#/cli?code=FK7K-R6BW
+  https://env.example.com/#/cli
 
-Confirm that it shows this code:  FK7K-R6BW
+Then type this code there:  FK7K-R6BW
 ```
-Your browser opens; check that the code matches your terminal and click **Approve**. The code check stops someone from tricking you into approving *their* terminal.
+Your browser opens; type the code, check the computer it names, and say yes. Typing it yourself stops someone from tricking you into approving *their* terminal.
 
 ---
 
@@ -111,7 +111,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 ```
-Alternatively skip sync entirely and fetch at run time with a scoped, read-only envx token (see the README): `envx run -e main -s api -- ./deploy.sh`.
+**Better, if you can change the workflow:** skip the sync and let the job prove who it is. Nothing is stored in GitHub at all. See [CI without a stored token](ADMIN.md#ci-without-a-stored-token).
 
 ---
 

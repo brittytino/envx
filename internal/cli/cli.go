@@ -88,6 +88,7 @@ type flagDoc struct{ names, arg, usage string }
 // are made from the same place.
 type common struct {
 	env, svc, server string
+	keyless          bool // only a token of this CI job will do
 	fs               *flag.FlagSet
 	flags            []flagDoc
 }
@@ -195,6 +196,15 @@ func here() (pf *projectFile, root, cwd string) {
 
 func (c *common) project() *project {
 	pf, root, cwd := here()
+	if named := os.Getenv("ENVX_PROJECT"); named != "" { // a pipeline can do without the file
+		org, proj, _ := strings.Cut(named, "/")
+		if !slugOK.MatchString(org) || !slugOK.MatchString(proj) {
+			fail("ENVX_PROJECT has to look like organization/project")
+		}
+		if pf == nil || pf.Org != org || pf.Project != proj {
+			pf, root = &projectFile{Org: org, Project: proj}, cwd
+		}
+	}
 	if pf == nil {
 		fail("no %s here or in a parent folder. Run `envx init` in the top folder of your repository first", projectFileName)
 	}
@@ -216,7 +226,10 @@ func (c *common) project() *project {
 		p.svc = ""
 	}
 	uc := loadUserConfig()
-	p.cl = uc.connect(chooseServer(c.server, pf, uc), pf.Org+"/"+pf.Project, p.env)
+	if c.keyless {
+		uc.Tokens = nil
+	}
+	p.cl = uc.connect(chooseServer(c.server, pf, uc), pf.Org+"/"+pf.Project, p.env, p.svc)
 	return p
 }
 
@@ -224,7 +237,7 @@ func (c *common) project() *project {
 func (c *common) client() *client {
 	pf, _, _ := here()
 	uc := loadUserConfig()
-	return uc.connect(chooseServer(c.server, pf, uc), "", "")
+	return uc.connect(chooseServer(c.server, pf, uc), "", "", "")
 }
 
 func firstNonEmpty(s ...string) string {

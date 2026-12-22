@@ -326,3 +326,56 @@ func TestLoaders(t *testing.T) {
 	has(t, w.runIn("", "", "pull", "--format", "github", "--stdout", "--allow-unsafe").out, "BASH_ENV<<", "LD_PRELOAD<<")
 	has(t, w.ok("doctor"), "leaves out BASH_ENV, LD_PRELOAD, NODE_OPTIONS")
 }
+
+// A CI job without a stored token proves who it is. The proof is made out to this server and sent nowhere else.
+func TestKeylessCI(t *testing.T) {
+	w := newWorld(t)
+	owner := w.api("", "POST", "/api/auth/login", map[string]any{"email": "owner@x.io", "password": pw, "client": "cli"})["token"].(string)
+	w.api(owner, "PUT", "/api/orgs/team/projects/shop/secrets", map[string]any{"env": "stage", "service": "", "set": map[string]string{"A": "from-ci"}})
+	tok := w.api(owner, "POST", "/api/orgs/team/projects/shop/tokens", map[string]any{"name": "minted", "env": "stage"})["token"].(string)
+	var audience string
+	w.fakes["GET /actions/id"] = func(rw http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer runner" || r.URL.Query().Get("api-version") != "2.0" {
+			http.Error(rw, "no", 403)
+			return
+		}
+		audience = r.URL.Query().Get("audience")
+		io.WriteString(rw, `{"value":"signed.by.github"}`)
+	}
+	var asked map[string]string
+	w.fakes["POST /api/auth/oidc"] = func(rw http.ResponseWriter, r *http.Request) {
+		json.NewDecoder(r.Body).Decode(&asked)
+		json.NewEncoder(rw).Encode(map[string]any{"token": tok, "env": "stage"})
+	}
+	w.home = t.TempDir() // nobody is signed in on a runner
+	github := []string{"CI=true", "GITHUB_ACTIONS=true", "ACTIONS_ID_TOKEN_REQUEST_URL=" + w.ts.URL + "/actions/id?api-version=2.0", "ACTIONS_ID_TOKEN_REQUEST_TOKEN=runner"}
+
+	w.env = github // the repository names the server, and a pull request could have changed that
+	if r := w.runIn("", "", "export", "-e", "stage"); r.code == 0 || audience != "" || !strings.Contains(r.err, "ENVX_SERVER") {
+		t.Fatal(r, audience)
+	}
+	w.env = append(github, "ENVX_SERVER="+w.ts.URL)
+	if r := w.runIn("apps/api", "", "export", "-e", "stage"); r.code != 0 || !strings.Contains(r.out, "from-ci") {
+		t.Fatal(r)
+	}
+	if audience != w.ts.URL || asked["token"] != "signed.by.github" || asked["project"] != "team/shop" || asked["env"] != "stage" || asked["service"] != "api" {
+		t.Fatal(audience, asked)
+	}
+	// without a checkout, and with the token in a variable as on GitLab
+	w.env = []string{"CI=true", "ENVX_SERVER=" + w.ts.URL, "ENVX_PROJECT=team/shop", "ENVX_OIDC_TOKEN=signed.by.gitlab"}
+	linked := w.repo
+	w.repo = t.TempDir()
+	if r := w.runIn("", "", "ci-token", "-e", "stage"); r.code != 0 || strings.TrimSpace(r.out) != tok || asked["token"] != "signed.by.gitlab" {
+		t.Fatal(r, asked)
+	}
+	w.repo = linked
+	// the job may not ask for one: say what to add
+	w.env = []string{"CI=true", "GITHUB_ACTIONS=true", "ENVX_SERVER=" + w.ts.URL}
+	if r := w.runIn("", "", "export"); r.code == 0 || !strings.Contains(r.err, "id-token: write") {
+		t.Fatal(r)
+	}
+	w.env = []string{"CI=true", "ENVX_SERVER=" + w.ts.URL, "ENVX_PROJECT=../x"}
+	if r := w.runIn("", "", "export"); r.code == 0 || !strings.Contains(r.err, "organization/project") {
+		t.Fatal(r)
+	}
+}

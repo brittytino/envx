@@ -102,6 +102,7 @@ func init() {
 		{"CI and servers", "trust list", "", "CI jobs that get in without a stored token", "", "envx trust", cmdTrustList, []string{"trust ls"}},
 		{"CI and servers", "trust add", "<github|gitlab|custom> <repository>", "trust a repository's pipelines", "They may read what -e and -s name, nothing else.", "envx trust add github acme/shop -e main --ref refs/heads/main", cmdTrustAdd, nil},
 		{"CI and servers", "trust remove", "<id or name>", "stop trusting it", "", "envx trust remove k3v9", cmdTrustRemove, []string{"trust rm"}},
+		{"CI and servers", "ci-token", "", "print a 15 minute token for this CI job", "For jobs that call envx several times. The project has to trust the repository, see envx trust add.", "export ENVX_TOKEN=$(envx ci-token -e main)", cmdCIToken, nil},
 		{"CI and servers", "github status", "", "what is connected and when it was last updated", "", "envx github", cmdGitHubStatus, []string{"github list", "github ls"}},
 		{"CI and servers", "github connect", "<owner/repo>", "connect a repository", "The GitHub token needs \"Secrets: Read and write\", and \"Administration: write\" only for GitHub environments. It is asked for, or taken from ENVX_GITHUB_TOKEN.", "envx github connect acme/shop", cmdGitHubConnect, nil},
 		{"CI and servers", "github add", "", "send an environment to the repository's secrets", "", "envx github add -e main -s api --prefix API_", cmdGitHubAdd, nil},
@@ -331,14 +332,14 @@ func cmdVersion(args []string) {
 func markdown() string {
 	var b strings.Builder
 	b.WriteString("# Commands\n\nThis page is made from the program's own help (`envx help <command>`), so it can't disagree with it.\n" +
-		"To update it: `go test ./internal/cli -run TestCLIDocs -update`.\n\n" +
+		"To update it: `ENVX_UPDATE_DOCS=1 go test ./internal/cli -run TestDocs`.\n\n" +
 		"`envx <command> [flags]`. Flags can stand anywhere. Every list takes `--json`. Commands about variables take:\n\n")
 	for _, f := range newScoped().flags {
 		fmt.Fprintf(&b, "- `%s` %s\n", f, f.usage)
 	}
 	b.WriteString("\nWithout a terminal (scripts, CI) no command waits for an answer: it goes on where that is safe, or stops and names the flag to add.\n" +
 		"Values are shown only by `get`, `export`, `pull --stdout` and with `--reveal`. The exit code is 0 if it worked, 1 if it didn't, 2 if the command was written wrongly.\n\n" +
-		"| Variable | |\n|---|---|\n| `ENVX_SERVER` | the server |\n| `ENVX_TOKEN` | a token instead of a sign-in |\n| `ENVX_ENV`, `ENVX_SERVICE` | the environment and the service |\n" +
+		"| Variable | |\n|---|---|\n| `ENVX_SERVER` | the server |\n| `ENVX_TOKEN` | a token instead of a sign-in |\n| `ENVX_PROJECT` | `organization/project`, where there is no `.envx.json` |\n| `ENVX_ENV`, `ENVX_SERVICE` | the environment and the service |\n| `ENVX_OIDC_TOKEN` | the identity token of a CI job, on GitLab and others |\n" +
 		"| `ENVX_INSECURE` | `1` allows `http://` to a server in your own private network |\n\n" +
 		"A token or password is only sent to a server you named yourself (`--server`, `ENVX_SERVER`) or signed in to before. If only the repository's `.envx.json` names it, envx asks first, because a pull request can change that file.\n")
 	usual := map[string]bool{}

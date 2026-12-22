@@ -77,10 +77,11 @@ async function pageSettings(org, proj, meta) {
     const env = envPick(), sv = svcPick('Every service'), more = h('div', { hidden: true }, field('Address of the issuer', iss));
     modal('Allow a repo', h('div', null, field('Where does your CI run?', prov), more, field('Repository', r), field('Only from this branch or tag (optional)', ref, 'Leave it empty for dev. For main, name the branch, or anybody who can push a branch can read it.'), h('div', { class: 'two' }, field('Environment', env), field('Service', sv))),
       (close) => [h('button', { type: 'button', onclick: close }, 'Cancel'), btn('Allow', async () => {
-        await api('POST', base + '/trusts', { provider: prov.value, issuer: iss.value, repo: r.value, ref: ref.value, env: env.value, service: sv.value }); close(); done();
+        const made = await api('POST', base + '/trusts', { provider: prov.value, issuer: iss.value, repo: r.value, ref: ref.value, env: env.value, service: sv.value }); close(); done();
+        const warn = made.warning ? h('p', { class: 'live-note bad' }, icon('warn'), made.warning) : null;
         const yaml = `permissions:\n  id-token: write\n  contents: read\nsteps:\n  - uses: brittytino/envx@main\n    with:\n      server: ${location.origin}\n      project: ${org}/${proj}\n      env: ${env.value}`;
-        if (prov.value === 'github') modal('Put this in your workflow', h('div', null, h('p', { class: 'muted' }, 'No secret is needed. The job proves by itself that it belongs to your repo.'), h('pre', null, yaml)), (c) => [btn('Copy', () => copy(yaml), '', 'copy'), h('button', { type: 'button', class: 'primary', onclick: c }, 'Done')]);
-        else modal('In your CI job', h('div', null, h('p', { class: 'muted' }, 'Ask your CI for an ID token with this audience and put it in ENVX_OIDC_TOKEN. envx does the rest.'), command(audience)), (c) => [h('button', { type: 'button', class: 'primary', onclick: c }, 'Done')]);
+        if (prov.value === 'github') modal('Put this in your workflow', h('div', null, h('p', { class: 'muted' }, 'No secret is needed. The job proves by itself that it belongs to your repo.'), warn, h('pre', null, yaml)), (c) => [btn('Copy', () => copy(yaml), '', 'copy'), h('button', { type: 'button', class: 'primary', onclick: c }, 'Done')]);
+        else modal('In your CI job', h('div', null, h('p', { class: 'muted' }, 'Ask your CI for an ID token with this audience and put it in ENVX_OIDC_TOKEN. envx does the rest.'), command(audience), warn), (c) => [h('button', { type: 'button', class: 'primary', onclick: c }, 'Done')]);
       }, 'primary')]);
   }
 

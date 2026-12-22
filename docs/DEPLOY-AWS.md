@@ -13,7 +13,7 @@ One CloudFormation stack, [`deploy/aws/envx.yaml`](../deploy/aws/envx.yaml). It 
 | Secret: master key | Decrypts the database. Never stored on the data volume. | **kept** |
 | Secret: extra settings, SSM parameter: settings | Configuration | deleted |
 | IAM role | Reads only the three items above, plus Session Manager | deleted |
-| Snapshot policy | Daily backup, 14 kept | deleted |
+| Snapshot policy | Daily backup, 14 kept. envx also makes its own checked copy every day, on the data volume | deleted |
 
 Rough cost: a t4g.micro, 20 GB of disk, one public IPv4 address and two secrets, about **$12-14 per month**. Check the AWS calculator for your region.
 
@@ -64,14 +64,17 @@ Put them in the secret from the `ExtraSettingsSecretArn` output. In the console:
 }
 ```
 
-Then on the server: `sudo envx-update`. Test mail with `sudo envx-admin test-email you@example.com`. Special characters in the SMTP password must be URL-encoded (`+` → `%2B`, `/` → `%2F`).
+Then on the server: `sudo envx-update`. Test mail with `sudo envx-admin test-email you@example.com`. The same place takes `ENVX_METRICS_TOKEN` and `ENVX_OIDC_…`. Single sign-on is easier to set up in the web app, under **Server**.
+
+Special characters in the SMTP password must be URL-encoded (`+` → `%2B`, `/` → `%2F`).
 
 ## Operate
 
 | On the server | |
 |---|---|
 | `sudo envx-update` | Re-read settings, pull the latest image, restart. Data is untouched; a few seconds of downtime. |
-| `sudo envx-update ghcr.io/brittytino/envx:v0.2.0` | Same, with a specific version |
+| `sudo envx-update ghcr.io/brittytino/envx:v0.3.0` | Same, with a specific version |
+| `sudo envx-admin status` | Is everything all right |
 | `sudo envx-admin reset-password a@b.com` | Rescue a locked-out user (also turns off their 2FA) |
 | `sudo docker logs envx` · `sudo docker logs caddy` | Logs |
 | `sudo cat /var/log/envx-bootstrap.log` | First-boot log |

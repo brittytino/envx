@@ -270,7 +270,9 @@ Resources:
             retry docker pull "$IMG"
             retry docker pull "$CADDY"
             docker network inspect envx >/dev/null 2>&1 || docker network create envx
-            docker rm -f envx caddy >/dev/null 2>&1 || true
+            # a clean stop, so that nothing is cut off in the middle; the containers hold no data
+            docker stop -t 20 envx caddy >/dev/null 2>&1 || true
+            docker rm envx caddy >/dev/null 2>&1 || true
             LOG="--log-opt max-size=10m --log-opt max-file=3"
             docker run -d --name envx --restart unless-stopped --network envx $LOG \
               --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \

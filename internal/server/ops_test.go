@@ -383,6 +383,7 @@ func TestScheduledBackups(t *testing.T) {
 	if r["ok"] != true || a.backupDue(now()) || !a.backupDue(now()+25*3600) {
 		t.Fatal(r)
 	}
+	r = c.expect(200, c.owner, "POST", "/api/admin/backup", nil) // in the same second
 	if own, _ := a.ownBackups(); len(own) != 2 || own[1] != r["file"] {
 		t.Fatal(own)
 	}
