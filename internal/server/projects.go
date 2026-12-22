@@ -36,6 +36,15 @@ func checkService(in svcIn) (name, dir string, err error) {
 	return name, dir, err
 }
 
+// One grouped query each instead of one per project. The second goes through the environments, because the unique
+// index on secrets(env_id, service_id, key) can answer it without touching a single encrypted value.
+const (
+	countServices = `SELECT s.project_id,'',COUNT(*) FROM projects p JOIN services s ON s.project_id=p.id WHERE p.org_id=? AND p.deleted_at=0 AND s.deleted_at=0 GROUP BY 1`
+
+	countVariables = `SELECT p.id,'',COUNT(*) FROM projects p JOIN environments e ON e.project_id=p.id CROSS JOIN secrets x ON x.env_id=e.id
+	  WHERE p.org_id=? AND p.deleted_at=0 AND e.deleted_at=0 AND x.service_id NOT IN (SELECT id FROM services WHERE deleted_at>0) GROUP BY 1`
+)
+
 func (a *App) handleProjectList(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	org, role, err := a.orgFor(p, r.PathValue("org"))
 	if err != nil {
@@ -45,10 +54,13 @@ func (a *App) handleProjectList(w http.ResponseWriter, r *http.Request, p *Princ
 	if err != nil {
 		return err
 	}
-	rows, err := a.db.Query(`SELECT p.id,p.slug,p.name,p.repo_url,p.restricted,
-	  (SELECT COUNT(*) FROM services s WHERE s.project_id=p.id),
-	  (SELECT COUNT(*) FROM secrets x JOIN environments e ON e.id=x.env_id WHERE x.project_id=p.id AND e.deleted_at=0)
-	  FROM projects p WHERE p.org_id=? AND p.deleted_at=0 ORDER BY p.name`, org.ID)
+	services, variables := map[string]int{}, map[string]int{}
+	for q, m := range map[string]map[string]int{countServices: services, countVariables: variables} {
+		if err := a.each(q, []any{org.ID}, func(id, _ string, n int) { m[id] = n }); err != nil {
+			return err
+		}
+	}
+	rows, err := a.db.Query(`SELECT id,slug,name,repo_url,restricted FROM projects WHERE org_id=? AND deleted_at=0 ORDER BY name`, org.ID)
 	if err != nil {
 		return err
 	}
@@ -57,15 +69,17 @@ func (a *App) handleProjectList(w http.ResponseWriter, r *http.Request, p *Princ
 	for rows.Next() {
 		var id, slug, name, repo string
 		var restricted bool
-		var ns, nk int
-		if err := rows.Scan(&id, &slug, &name, &repo, &restricted, &ns, &nk); err != nil {
+		if err := rows.Scan(&id, &slug, &name, &repo, &restricted); err != nil {
 			return err
 		}
 		mine := effectiveRole(role, restricted, given[id])
 		if mine == "" {
 			continue
 		}
-		out = append(out, map[string]any{"slug": slug, "name": name, "repo_url": repo, "restricted": restricted, "role": mine, "services": ns, "variables": nk})
+		out = append(out, map[string]any{"slug": slug, "name": name, "repo_url": repo, "restricted": restricted, "role": mine, "services": services[id], "variables": variables[id]})
+	}
+	if err := rows.Err(); err != nil {
+		return err
 	}
 	writeJSON(w, 200, map[string]any{"projects": out, "role": role})
 	return nil
@@ -178,7 +192,7 @@ func (a *App) handleProjectGet(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	rows.Close()
 	svcs := []map[string]any{}
-	rows, err = a.db.Query(`SELECT name,path FROM services WHERE project_id=? ORDER BY name`, acc.Proj.ID)
+	rows, err = a.db.Query(`SELECT name,path FROM services WHERE project_id=? AND deleted_at=0 ORDER BY name`, acc.Proj.ID)
 	if err != nil {
 		return err
 	}
@@ -280,7 +294,7 @@ func (a *App) handleServiceUpdate(w http.ResponseWriter, r *http.Request, p *Pri
 	if err != nil {
 		return err
 	}
-	res, err := a.db.Exec(`UPDATE services SET path=? WHERE project_id=? AND name=?`, dir, acc.Proj.ID, r.PathValue("svc"))
+	res, err := a.db.Exec(`UPDATE services SET path=? WHERE project_id=? AND name=? AND deleted_at=0`, dir, acc.Proj.ID, r.PathValue("svc"))
 	if err != nil {
 		return err
 	}

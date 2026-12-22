@@ -78,7 +78,7 @@ func (a *App) loadTarget(id string) (*target, error) {
 	var t target
 	var synced string
 	var auto int
-	err := a.db.QueryRow(`SELECT id,project_id,env_id,service_id,gh_environment,prefix,auto,synced_keys FROM sync_targets WHERE id=?`, id).
+	err := a.db.QueryRow(`SELECT id,project_id,env_id,service_id,gh_environment,prefix,auto,synced_keys FROM sync_targets WHERE id=? AND `+live("sync_targets"), id).
 		Scan(&t.ID, &t.ProjectID, &t.EnvID, &t.ServiceID, &t.GHEnv, &t.Prefix, &auto, &synced)
 	if err != nil {
 		return nil, errNotFound
@@ -94,7 +94,7 @@ func (a *App) integration(projID string) (repo string, token string, err error) 
 		return "", "", errf(404, "GitHub is not connected for this project")
 	}
 	var pr Project
-	if a.db.QueryRow(`SELECT id,wrapped_dek FROM projects WHERE id=?`, projID).Scan(&pr.ID, &pr.Wrapped) != nil {
+	if a.db.QueryRow(`SELECT id,wrapped_dek FROM projects WHERE id=? AND deleted_at=0`, projID).Scan(&pr.ID, &pr.Wrapped) != nil {
 		return "", "", errNotFound
 	}
 	dek, err := a.dek(&pr)
@@ -283,7 +283,7 @@ func (a *App) handleGitHubGet(w http.ResponseWriter, r *http.Request, p *Princip
 		out["connected"], out["repo"] = true, repo
 		rows, err := a.db.Query(`SELECT t.id,e.slug,COALESCE(s.name,''),t.gh_environment,t.prefix,t.auto,t.synced_keys,t.last_sync_at,t.last_status
 		  FROM sync_targets t JOIN environments e ON e.id=t.env_id LEFT JOIN services s ON s.id=t.service_id
-		  WHERE t.project_id=? ORDER BY e.position, s.name`, acc.Proj.ID)
+		  WHERE t.project_id=? AND `+live("t")+` ORDER BY e.position, s.name`, acc.Proj.ID)
 		if err != nil {
 			return err
 		}
@@ -468,7 +468,7 @@ func (a *App) handleSyncNow(w http.ResponseWriter, r *http.Request, p *Principal
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	q, args := `SELECT id FROM sync_targets WHERE project_id=?`, []any{acc.Proj.ID}
+	q, args := `SELECT id FROM sync_targets WHERE project_id=? AND `+live("sync_targets"), []any{acc.Proj.ID}
 	if in.Target != "" {
 		q += ` AND id=?`
 		args = append(args, in.Target)

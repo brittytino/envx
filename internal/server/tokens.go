@@ -33,7 +33,7 @@ func (a *App) serviceTokens(org *Org, where string, args ...any) ([]*tokenRow, e
 	    COALESCE((SELECT u.email FROM members m JOIN users u ON u.id=m.user_id WHERE m.org_id=p.org_id AND m.user_id=t.owner_id AND u.disabled=0),''),
 	    t.created_at,t.last_used,t.last_ip,t.expires_at,t.allowed_ips
 	  FROM tokens t JOIN projects p ON p.id=t.project_id LEFT JOIN environments e ON e.id=t.env_id LEFT JOIN services s ON s.id=t.service_id
-	  WHERE t.kind='service' AND p.org_id=? AND p.deleted_at=0 AND COALESCE(e.deleted_at,0)=0 AND `+where+` ORDER BY t.created_at DESC,t.name`, append([]any{sharedOnly, org.ID}, args...)...)
+	  WHERE t.kind='service' AND p.org_id=? AND p.deleted_at=0 AND COALESCE(e.deleted_at,0)=0 AND COALESCE(s.deleted_at,0)=0 AND `+where+` ORDER BY t.created_at DESC,t.name`, append([]any{sharedOnly, org.ID}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func (a *App) projectEnvs(projID string) ([]*Env, error) {
 
 func (a *App) revokeToken(p *Principal, orgID, projID, id string) error {
 	var name, env string
-	if a.db.QueryRow(`DELETE FROM tokens WHERE id=? AND project_id=? AND kind='service' RETURNING name,COALESCE((SELECT slug FROM environments WHERE id=env_id),'')`, id, projID).Scan(&name, &env) != nil {
+	if a.db.QueryRow(`DELETE FROM tokens WHERE id=? AND project_id=? AND kind='service' RETURNING name,COALESCE((SELECT CASE WHEN deleted_at>0 THEN old_slug ELSE slug END FROM environments WHERE id=env_id),'')`, id, projID).Scan(&name, &env) != nil {
 		return errNotFound
 	}
 	a.audit(p, orgID, projID, "token.revoke", name, "env="+orDefault(env, "any")+", id="+id)
