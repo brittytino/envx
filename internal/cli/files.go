@@ -26,6 +26,9 @@ func writeInside(root, rel string, data []byte, mode fs.FileMode) error {
 	defer r.Close()
 	if dir := filepath.Dir(rel); dir != "." {
 		if err := r.MkdirAll(dir, 0o755); err != nil {
+			if _, e := r.Stat(dir); e != nil { // before Go 1.27, MkdirAll only says "file exists" about a link that leads out
+				err = e
+			}
 			return outside(rel, err)
 		}
 	}
