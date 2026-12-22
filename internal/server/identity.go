@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,6 +17,8 @@ type extProfile struct {
 	trusted bool
 	// open: people without an account may get one without an invite.
 	open bool
+	// org is the organization (id) that single sign-on belongs to. New people it is open to join it with this role.
+	org, role string
 }
 
 func (x *extProfile) hasEmail(e string) bool {
@@ -54,15 +57,17 @@ func (a *App) externalUser(p *Principal, x extProfile, inviteToken string) (stri
 		return "", errf(400, "your %s account has no verified email address", providerName(x.provider))
 	}
 	// 2. The address is already in use here. Whoever typed it at sign-up may not be its owner, and whoever controls
-	// the mailbox today may not be the account's owner, so connecting the two takes the account's own password.
+	// the mailbox today may not be the account's owner, so connecting the two takes the account's own password. The
+	// one exception is a company's single sign-on whose administrator chose to trust it with existing accounts.
 	for _, e := range x.emails {
-		var verified, totp bool
-		var pw string
-		if a.db.QueryRow(`SELECT id,email,name,email_verified,totp_enabled,pw_hash FROM users WHERE email=?`, strings.ToLower(e)).Scan(&u.ID, &u.Email, &u.Name, &verified, &totp, &pw) != nil {
+		err := a.db.QueryRow(`SELECT id,email,name FROM users WHERE email=?`, strings.ToLower(e)).Scan(&u.ID, &u.Email, &u.Name)
+		if err == sql.ErrNoRows {
 			continue
+		} else if err != nil {
+			return "", unavailable(err)
 		}
-		if !x.trusted && !(verified && !totp && pw == noPassword) {
-			return "", errf(409, "an account for %s already exists. Sign in with your password, then connect %s under Account", u.Email, providerName(x.provider))
+		if err := a.mayOpen(p, &u, x); err != nil {
+			return "", err
 		}
 		if err := a.linkIdentity(p, &u, x); err != nil {
 			return "", err
@@ -104,12 +109,19 @@ func (a *App) externalUser(p *Principal, x extProfile, inviteToken string) (stri
 	if _, err := tx.Exec(`INSERT INTO identities(provider,provider_id,user_id,login,created_at) VALUES(?,?,?,?,?)`, x.provider, x.id, u.ID, x.login, now()); err != nil {
 		return "", err
 	}
-	if _, err := createOrg(tx, u.ID, u.Name+"'s workspace", slugify(orDefault(x.login, u.Name)), true); err != nil {
+	short, _, _ := strings.Cut(orDefault(x.login, u.Name), "@")
+	if _, err := createOrg(tx, u.ID, u.Name+"'s workspace", slugify(short), true); err != nil {
 		return "", err
 	}
 	joined := false
 	if inv != nil {
 		if joined, err = inv.join(tx, u.ID); err != nil {
+			return "", err
+		}
+	}
+	member := false
+	if x.open && x.org != "" { // an invite to the same organization wins, because it is about this person
+		if member, err = x.join(tx, &u); err != nil {
 			return "", err
 		}
 	}
@@ -120,7 +132,94 @@ func (a *App) externalUser(p *Principal, x extProfile, inviteToken string) (stri
 	if joined {
 		a.auditJoin(p, inv, &u)
 	}
+	if member {
+		a.audit(&Principal{User: &u, IP: p.IP}, x.org, "", "member.join", u.Email, x.role+", through "+providerName(x.provider))
+	}
 	return u.ID, nil
+}
+
+// join adds a new person to the organization of their single sign-on, unless its own rules don't allow the address.
+func (x *extProfile) join(tx *sql.Tx, u *User) (bool, error) {
+	var personal bool
+	var pol string
+	if err := tx.QueryRow(`SELECT personal,policy FROM orgs WHERE id=?`, x.org).Scan(&personal, &pol); err == sql.ErrNoRows {
+		return false, nil // deleted since
+	} else if err != nil {
+		return false, err
+	}
+	role := x.role
+	if role != "guest" && role != "viewer" {
+		role = "member" // never more, whatever the settings say
+	}
+	if rules := parsePolicy(pol); personal || !rules.emailAllowed(u.Email) {
+		return false, nil
+	}
+	res, err := tx.Exec(`INSERT OR IGNORE INTO members(org_id,user_id,role,created_at,last_active) VALUES(?,?,?,?,?)`, x.org, u.ID, role, now(), now())
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// mayOpen decides whether an outside identity may be connected to an existing account just because the address is
+// the same.
+func (a *App) mayOpen(p *Principal, u *User, x extProfile) error {
+	var verified, totp, disabled, server, member bool
+	var pw string
+	var others, same int
+	prefix, _, _ := strings.Cut(x.id, "|")
+	if err := a.db.QueryRow(`SELECT email_verified,totp_enabled,disabled,server_admin,pw_hash,
+	    EXISTS(SELECT 1 FROM members m WHERE m.user_id=users.id AND m.org_id=?),
+	    (SELECT COUNT(*) FROM identities i WHERE i.user_id=users.id),
+	    (SELECT COUNT(*) FROM identities i WHERE i.user_id=users.id AND i.provider=? AND substr(i.provider_id,1,?)=?)
+	  FROM users WHERE id=?`, x.org, x.provider, len(prefix)+1, prefix+"|", u.ID).Scan(&verified, &totp, &disabled, &server, &pw, &member, &others, &same); err != nil {
+		return unavailable(err)
+	}
+	name := providerName(x.provider)
+	switch {
+	case disabled:
+		return errf(403, "This account is turned off. Ask the server administrator.")
+	case x.trusted && same > 0: // addresses are given to new colleagues; the id at the provider isn't
+		return errf(409, "the account for %s belongs to somebody else at your %s. Ask the server administrator", u.Email, name)
+	case x.trusted:
+		if verified || member || server {
+			break
+		}
+		// Nobody ever showed that this address is theirs, and the company's organization doesn't know the account.
+		// Whoever made it must not keep a key to what its rightful owner does with it from now on.
+		if err := a.disown(u.ID); err != nil {
+			return err
+		}
+		a.auditUser(p, u, "user.signin.reset", u.Email, "the address had never been confirmed, so its password and other sign-ins were removed")
+	case x.provider != "sso" && verified && !totp && pw == noPassword && others == 0: // no other way into it is left
+	case pw == noPassword:
+		return errf(409, "an account for %s already exists. Sign in the way you did before, then connect %s under Account", u.Email, name)
+	default:
+		return errf(409, "an account for %s already exists. Sign in with your password, then connect %s under Account", u.Email, name)
+	}
+	if x.trusted {
+		a.mailUsers([]string{u.ID}, "Your account can be opened with "+name, "The server administrator connected your account to your company's "+name+". If that surprises you, talk to them.\n")
+	}
+	return nil
+}
+
+// disown removes every way into an account.
+func (a *App) disown(uid string) error {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{
+		`UPDATE users SET pw_hash='` + noPassword + `',totp_enabled=0,totp_secret=NULL,totp_last=0,recovery_codes='[]' WHERE id=?`,
+		`DELETE FROM tokens WHERE user_id=?`, `DELETE FROM resets WHERE user_id=?`, `DELETE FROM identities WHERE user_id=?`,
+	} {
+		if _, err := tx.Exec(q, uid); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func providerName(p string) string {
@@ -171,7 +270,7 @@ func (a *App) handleIdentities(w http.ResponseWriter, r *http.Request, p *Princi
 	if p.User == nil {
 		return errForbidden
 	}
-	rows, err := a.db.Query(`SELECT provider,login,created_at FROM identities WHERE user_id=? ORDER BY created_at`, p.User.ID)
+	rows, err := a.db.Query(`SELECT provider,login,created_at FROM identities WHERE user_id=? AND `+usable+` ORDER BY created_at`, append([]any{p.User.ID}, a.usableArgs()...)...)
 	if err != nil {
 		return err
 	}
@@ -185,8 +284,20 @@ func (a *App) handleIdentities(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	var pw string
 	a.db.QueryRow(`SELECT pw_hash FROM users WHERE id=?`, p.User.ID).Scan(&pw)
-	writeJSON(w, 200, map[string]any{"identities": out, "has_password": pw != noPassword, "github": a.githubEnabled()})
+	writeJSON(w, 200, map[string]any{"identities": out, "has_password": pw != noPassword, "github": a.githubEnabled(), "sso": a.ssoPublic()})
 	return nil
+}
+
+// usable leaves out identities of a single sign-on provider that isn't the current one: nobody can sign in with them.
+const usable = `(provider<>'sso' OR substr(provider_id,1,?)=?)`
+
+func (a *App) usableArgs() []any {
+	c, err := a.ssoReady()
+	if err != nil {
+		return []any{0, "-"}
+	}
+	pre := ssoPrefix(c.Issuer)
+	return []any{len(pre), pre}
 }
 
 // linkStore remembers which signed-in person asked to connect an outside account. The session cookie is not sent
@@ -225,6 +336,15 @@ func (s *linkStore) take(id string) (string, bool) {
 	return t.uid, ok && time.Now().Before(t.expires)
 }
 
+// belongs: a link that starts connecting an account only works for the person who asked for it. Otherwise somebody
+// could send it to others and have their identity connected to an account of his own.
+func (s *linkStore) belongs(id string, p *Principal) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.m[id]
+	return ok && p.User != nil && t.uid == p.User.ID
+}
+
 // POST /api/me/identities/github starts connecting GitHub and returns where to send the browser.
 func (a *App) handleIdentityLink(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	if err := recentSignIn(p); err != nil {
@@ -244,7 +364,9 @@ func (a *App) handleIdentityDelete(w http.ResponseWriter, r *http.Request, p *Pr
 	prov := r.PathValue("provider")
 	var pw string
 	var n int
-	a.db.QueryRow(`SELECT pw_hash,(SELECT COUNT(*) FROM identities WHERE user_id=users.id AND provider<>?) FROM users WHERE id=?`, prov, p.User.ID).Scan(&pw, &n)
+	if err := a.db.QueryRow(`SELECT pw_hash,(SELECT COUNT(*) FROM identities WHERE user_id=users.id AND provider<>? AND `+usable+`) FROM users WHERE id=?`, append(append([]any{prov}, a.usableArgs()...), p.User.ID)...).Scan(&pw, &n); err != nil {
+		return err
+	}
 	if pw == noPassword && n == 0 {
 		return errf(400, "set a password first, or you couldn't sign in any more")
 	}

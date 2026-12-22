@@ -27,13 +27,14 @@ type tokenRow struct {
 
 const tokenIdle = int64(90 * 86400)
 
-// serviceTokens lists the tokens of an organization's live projects.
+// serviceTokens lists the tokens of an organization's live projects. The ones CI jobs get for a few minutes
+// (method oidc) aren't among them; what matters there is the trust they come from.
 func (a *App) serviceTokens(org *Org, where string, args ...any) ([]*tokenRow, error) {
 	rows, err := a.db.Query(`SELECT t.id,t.name,p.slug,COALESCE(e.slug,''),CASE WHEN t.service_id=? THEN 'shared' ELSE COALESCE(s.name,'') END,t.created_by,
 	    COALESCE((SELECT u.email FROM members m JOIN users u ON u.id=m.user_id WHERE m.org_id=p.org_id AND m.user_id=t.owner_id AND u.disabled=0),''),
 	    t.created_at,t.last_used,t.last_ip,t.expires_at,t.allowed_ips
 	  FROM tokens t JOIN projects p ON p.id=t.project_id LEFT JOIN environments e ON e.id=t.env_id LEFT JOIN services s ON s.id=t.service_id
-	  WHERE t.kind='service' AND p.org_id=? AND p.deleted_at=0 AND COALESCE(e.deleted_at,0)=0 AND COALESCE(s.deleted_at,0)=0 AND `+where+` ORDER BY t.created_at DESC,t.name`, append([]any{sharedOnly, org.ID}, args...)...)
+	  WHERE t.kind='service' AND t.method<>'oidc' AND p.org_id=? AND p.deleted_at=0 AND COALESCE(e.deleted_at,0)=0 AND COALESCE(s.deleted_at,0)=0 AND `+where+` ORDER BY t.created_at DESC,t.name`, append([]any{sharedOnly, org.ID}, args...)...)
 	if err != nil {
 		return nil, err
 	}

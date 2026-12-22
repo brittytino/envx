@@ -183,6 +183,11 @@ func (a *App) handlePolicyPut(w http.ResponseWriter, r *http.Request, p *Princip
 	if role != "owner" && ((o.Policy.MainApproval && !next.MainApproval) || (o.Policy.StrictApproval && !next.StrictApproval) || (next.AuditDays > 0 && (o.Policy.AuditDays == 0 || next.AuditDays < o.Policy.AuditDays)) || next.readDays() < o.Policy.readDays()) {
 		return errf(403, "only an owner can turn off approval for main or shorten how long the audit log is kept")
 	}
+	if next.SSOOnly && !o.Policy.SSOOnly {
+		if _, err := a.ssoReady(); err != nil {
+			return errf(400, "set up single sign-on on this server first, or nobody could get in")
+		}
+	}
 	// Never let someone lock themselves out by saving.
 	if err := enforce(p, &Org{Name: o.Name, Policy: next}, role); err != nil {
 		var ae *apiErr = err.(*apiErr)

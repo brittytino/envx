@@ -49,6 +49,18 @@ func redirectErr(w http.ResponseWriter, r *http.Request, msg string) {
 	http.Redirect(w, r, "/#/login?error="+url.QueryEscape(msg), http.StatusFound)
 }
 
+// failSignIn sends somebody who comes back from an identity provider to the sign-in page, with the reason.
+func failSignIn(w http.ResponseWriter, r *http.Request, err error) error {
+	msg := "Something went wrong — please try again"
+	if ae, ok := err.(*apiErr); ok {
+		msg = ae.msg
+	} else {
+		log.Printf("sign-in: %v", err)
+	}
+	redirectErr(w, r, msg)
+	return nil
+}
+
 // GET /api/auth/github/start[?invite=TOKEN] — sends the browser to GitHub.
 func (a *App) handleGitHubStart(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	if !a.githubEnabled() {
@@ -59,6 +71,10 @@ func (a *App) handleGitHubStart(w http.ResponseWriter, r *http.Request, p *Princ
 	// The second part is an invite, or a ticket for connecting GitHub to an account that is already signed in.
 	extra := r.URL.Query().Get("invite")
 	if l := r.URL.Query().Get("link"); l != "" {
+		if !a.links.belongs(l, p) {
+			redirectErr(w, r, "Start again from your account page")
+			return nil
+		}
 		extra = "link:" + l
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -105,16 +121,7 @@ func (a *App) handleGitHubCallback(w http.ResponseWriter, r *http.Request, p *Pr
 		redirectErr(w, r, err.Error())
 		return nil
 	}
-	fail := func(err error) error {
-		msg := "Something went wrong — please try again"
-		if ae, ok := err.(*apiErr); ok {
-			msg = ae.msg
-		} else {
-			log.Printf("github sign-in: %v", err)
-		}
-		redirectErr(w, r, msg)
-		return nil
-	}
+	fail := func(err error) error { return failSignIn(w, r, err) }
 	x := extProfile{provider: "github", id: strconv.FormatInt(prof.ID, 10), login: prof.Login, name: prof.Name, emails: prof.Emails}
 	if ticket, ok := strings.CutPrefix(extra, "link:"); ok {
 		uid, ok := a.links.take(ticket)
@@ -138,7 +145,8 @@ func (a *App) handleGitHubCallback(w http.ResponseWriter, r *http.Request, p *Pr
 	return a.finishExternal(w, r, p, uid, "github", prof.Login)
 }
 
-// finishExternal signs somebody in after GitHub vouched for them. An account with two-factor still owes its code.
+// finishExternal signs somebody in after GitHub or single sign-on vouched for them. After GitHub, an account with
+// two-factor still owes its code; a company's single sign-on has its own second factor.
 func (a *App) finishExternal(w http.ResponseWriter, r *http.Request, p *Principal, uid, method, login string) error {
 	u := User{ID: uid}
 	var disabled bool

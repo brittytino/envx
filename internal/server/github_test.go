@@ -207,10 +207,14 @@ func githubLogin(t *testing.T, c *tc, code, invite string) *http.Response {
 	return githubVisit(t, c, "/api/auth/github/start?invite="+url.QueryEscape(invite), code)
 }
 
-func githubVisit(t *testing.T, c *tc, start, code string) *http.Response {
+func githubVisit(t *testing.T, c *tc, start, code string, session ...string) *http.Response {
 	t.Helper()
 	hc := newNoRedirect()
-	resp, err := hc.Get(c.ts.URL + start)
+	first, _ := http.NewRequest("GET", c.ts.URL+start, nil)
+	for _, s := range session {
+		first.AddCookie(&http.Cookie{Name: cookieName, Value: s})
+	}
+	resp, err := hc.Do(first)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +313,10 @@ func TestGitHubLogin(t *testing.T) {
 	}
 	asBrowser(c, password)
 	start := c.expect(200, password, "POST", "/api/me/identities/github", nil)["url"].(string)
-	if r := githubVisit(t, c, start, "good-code"); r.Header.Get("Location") != "/#/account" {
+	if r, _ := newNoRedirect().Get(c.ts.URL + start); !strings.Contains(r.Header.Get("Location"), "error=") {
+		t.Fatal("somebody else could use the link and connect their GitHub account to this one")
+	}
+	if r := githubVisit(t, c, start, "good-code", password); r.Header.Get("Location") != "/#/account" {
 		t.Fatalf("connecting GitHub while signed in: %s", r.Header.Get("Location"))
 	}
 	if ck := sessionCookie(githubLogin(t, c, "good-code", "")); ck == nil {
