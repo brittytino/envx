@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"sort"
 	"strings"
 )
 
@@ -39,13 +38,15 @@ func envForBranch() string {
 }
 
 func cmdPromote(args []string) {
-	c := newCommon("promote")
-	var yes, changed bool
-	c.fs.BoolVar(&yes, "yes", false, "")
-	c.fs.BoolVar(&changed, "changed", false, "")
+	c := newScoped()
+	var changed bool
+	var reason string
+	c.opt(&changed, "changed", "", "also variables that have a different value there")
+	c.opt(&reason, "reason", "text", "why, shown to whoever approves the change")
+	yes := c.yesFlag()
 	pos := c.parse(args)
 	if len(pos) < 2 || pos[0] == pos[1] {
-		fail("usage: envx promote <from> <to> [KEY ...] [-s service] [--changed]   e.g. envx promote dev stage")
+		misuse("name two different environments")
 	}
 	p := c.project()
 	// the stored values of exactly this scope, so ${REFERENCES} are carried over as references
@@ -55,7 +56,7 @@ func cmdPromote(args []string) {
 			Secrets []struct{ Key, Value string }
 		}
 		err := p.cl.do("GET", p.path("/secrets"+q("env", env, "service", p.svc)), nil, &out)
-		if ae, ok := err.(*apiError); target && ok && ae.Status == 403 {
+		if target && status(err) == 403 && why(err) == "" {
 			hidden = true // may still be allowed to propose; the server decides
 			return nil
 		}
@@ -86,13 +87,8 @@ func cmdPromote(args []string) {
 			}
 		}
 	}
-	names := make([]string, 0, len(from))
-	for k := range from {
-		names = append(names, k)
-	}
-	sort.Strings(names)
 	skipped := 0
-	for _, k := range names {
+	for _, k := range mapKeys(from) {
 		old, exists := to[k]
 		_, picked := set[k]
 		switch {
@@ -118,6 +114,8 @@ func cmdPromote(args []string) {
 		fmt.Printf("Nothing to promote  [%s]\n", p.describe())
 		return
 	}
-	guardProd(p, yes, fmt.Sprintf("Write these %d variable(s) to %s?", len(set), p.describe()))
-	fmt.Printf("%s  [%s]\n", p.put(set, nil, false), p.describe())
+	guardProd(p, *yes, fmt.Sprintf("Write %s to %s?", plural(len(set), "variable"), p.describe()))
+	res, err := p.upload(changes{set: set, reason: reason})
+	check(err)
+	fmt.Printf("%s  [%s]\n", res, p.describe())
 }
