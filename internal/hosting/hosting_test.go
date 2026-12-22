@@ -21,6 +21,8 @@ import (
 
 // cloud pretends to be every provider. Each one keeps its variables in vars.
 type cloud struct {
+	plain   bool   // Vercel: refuses sensitive variables
+	kind    string // Vercel: type of the last one
 	mu      sync.Mutex
 	vars    map[string]string
 	others  map[string][]string // Vercel: more targets of a variable
@@ -88,9 +90,14 @@ func (c *cloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var l []map[string]any
 		json.Unmarshal(b, &l)
 		for _, e := range l {
-			if e["type"] != "encrypted" || e["target"].([]any)[0] != "production" {
+			if e["target"].([]any)[0] != "production" {
 				c.t.Error(e)
 			}
+			if c.plain && e["type"] == "sensitive" {
+				answer(w, 400, map[string]any{"error": map[string]any{"message": "sensitive is not available"}})
+				return
+			}
+			c.kind, _ = e["type"].(string)
 			if e["key"] == "BAD" {
 				answer(w, 201, map[string]any{"failed": []any{map[string]any{"error": map[string]any{"message": "BAD is reserved"}}}})
 				return
@@ -352,6 +359,20 @@ func TestVercelKeepsOtherEnvironments(t *testing.T) {
 	}
 	if err := at.Set(context.Background(), map[string]string{"BAD": "x"}); err == nil || err.Error() != "Vercel said: BAD is reserved" {
 		t.Fatal(err)
+	}
+}
+
+// Values go to Vercel so that nobody can read them back there, unless Vercel doesn't allow it.
+func TestVercelSensitive(t *testing.T) {
+	c := &cloud{vars: map[string]string{}, auth: "Bearer t", header: "Authorization", t: t}
+	srv := httptest.NewServer(c)
+	defer srv.Close()
+	at := vercel.Open(http.DefaultClient, srv.URL, "t", map[string]string{"team": "team_1"}, map[string]string{"project": "web", "target": "production"}, false)
+	for _, want := range []string{"sensitive", "encrypted"} {
+		c.plain = want == "encrypted"
+		if err := at.Set(context.Background(), map[string]string{"A": want}); err != nil || c.kind != want || c.vars["A"] != want {
+			t.Fatal(want, err, c.kind, c.vars)
+		}
 	}
 }
 

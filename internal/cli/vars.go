@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"slices"
 	"strconv"
@@ -56,10 +58,19 @@ func (m *metaFlags) body(p *project, key string) map[string]any {
 
 func (m *metaFlags) given() bool { return m.note != "\x00" || m.rotate != "\x00" }
 
+// randomValue is 32 random bytes in letters that are safe in URLs, shells and .env files.
+func randomValue() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
 func cmdSet(args []string) {
 	c, m := newScoped(), &metaFlags{}
 	var reason string
+	var random bool
 	m.declare(c)
+	c.opt(&random, "random", "", "make a random value, for a new password or signing key")
 	c.opt(&reason, "reason", "text", "why, shown to whoever approves the change")
 	yes := c.yesFlag()
 	pos := c.parse(args)
@@ -70,6 +81,16 @@ func cmdSet(args []string) {
 		parseDays("--rotate", m.rotate)
 	}
 	p := c.project()
+	if random {
+		for i, k := range pos {
+			if strings.Contains(k, "=") {
+				checkKey(strings.SplitN(k, "=", 2)[0])
+				misuse("%s has a value already, so --random has nothing to do", strings.SplitN(k, "=", 2)[0])
+			}
+			checkKey(k)
+			pos[i] = k + "=" + randomValue()
+		}
+	}
 	set := readPairs(pos)
 	guardProd(p, *yes, fmt.Sprintf("Set %s in %s?", plural(len(set), "variable"), p.describe()))
 	res := p.put(changes{set: set, reason: reason})
@@ -149,7 +170,11 @@ func cmdLs(args []string) {
 	asJSON := c.jsonFlag()
 	c.none(args)
 	p := c.project()
-	list := p.cl.get(p.path("/secrets" + q("env", p.env, "service", p.svc, "resolved", "1"))).rows("secrets")
+	names := "1" // without values, so nothing is written down as seen
+	if reveal {
+		names = ""
+	}
+	list := p.cl.get(p.path("/secrets" + q("env", p.env, "service", p.svc, "resolved", "1", "names", names))).rows("secrets")
 	out, lines := []row{}, [][]string{}
 	for _, s := range list {
 		todo := ""
@@ -194,7 +219,7 @@ func cmdMeta(args []string) {
 	if m.given() {
 		check(p.cl.do("PATCH", p.path("/secrets/meta"), m.body(p, pos[0]), &out))
 	} else {
-		for _, s := range p.cl.get(p.path("/secrets" + q("env", p.env, "service", p.svc))).rows("secrets") {
+		for _, s := range p.cl.get(p.path("/secrets" + q("env", p.env, "service", p.svc, "names", "1"))).rows("secrets") {
 			if s.str("key") == pos[0] {
 				out = row{"note": s["note"], "rotate_days": s["rotate_days"], "due_at": s["due_at"], "flagged": s["flagged"]}
 			}
@@ -225,6 +250,37 @@ func day(unix int64) string {
 	return time.Unix(unix, 0).Format("2006-01-02")
 }
 
+// mayExport reads the team's values of an environment. ok is false when it is closed to this person.
+func (p *project) mayExport(env string) (m map[string]string, ok bool) {
+	err := p.cl.do("GET", p.path("/secrets/export"+q("env", env, "service", p.svc, "format", "json", "personal", "0")), nil, &m)
+	if status(err) == 403 && why(err) == "" {
+		return nil, false
+	}
+	check(err)
+	return m, true
+}
+
+// names lists the variables of an environment without their values. It works for closed environments too, unless the
+// organization hides them.
+func (p *project) names(env string) map[string]string {
+	d := p.cl.get(p.path("/secrets/drift" + q("service", p.svc)))
+	known := false
+	list, _ := d["envs"].([]any)
+	for _, e := range list {
+		known = known || e == env
+	}
+	if !known {
+		fail("you can't open %s, and your organization hides the names in it", env)
+	}
+	out := map[string]string{}
+	for _, k := range d.rows("keys") {
+		if at, _ := k["present"].(map[string]any); at[env] == true {
+			out[k.str("key")] = ""
+		}
+	}
+	return out
+}
+
 func cmdDiff(args []string) {
 	c := newScoped()
 	asJSON := c.jsonFlag()
@@ -233,8 +289,12 @@ func cmdDiff(args []string) {
 		misuse("name two environments")
 	}
 	p := c.project()
-	a, _ := p.export(pos[0], p.svc, true)
-	b, _ := p.export(pos[1], p.svc, true)
+	a, seeA := p.mayExport(pos[0])
+	b, seeB := p.mayExport(pos[1])
+	if !seeA || !seeB { // closed: the names are still worth comparing before a release
+		a, b = p.names(pos[0]), p.names(pos[1])
+		note("you can't open %s, so this compares the names and not the values", strings.Join(slices.DeleteFunc([]string{map[bool]string{false: pos[0]}[seeA], map[bool]string{false: pos[1]}[seeB]}, func(s string) bool { return s == "" }), " and "))
+	}
 	all := map[string]bool{}
 	for _, m := range []map[string]string{a, b} {
 		for k := range m {

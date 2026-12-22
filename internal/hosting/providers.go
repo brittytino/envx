@@ -103,6 +103,17 @@ func (v *vercelPlace) Names(ctx context.Context) (map[string]bool, error) {
 }
 
 func (v *vercelPlace) Set(ctx context.Context, vals map[string]string) error {
+	if v.f["target"] == "development" { // Vercel has no sensitive variables there
+		return v.set(ctx, vals, "encrypted")
+	}
+	err := v.set(ctx, vals, "sensitive") // can't be read back at Vercel, by anybody
+	if status(err, 400) {                // a team or a variable that doesn't allow it
+		return v.set(ctx, vals, "encrypted")
+	}
+	return err
+}
+
+func (v *vercelPlace) set(ctx context.Context, vals map[string]string, kind string) error {
 	type entry struct {
 		Key    string   `json:"key"`
 		Value  string   `json:"value"`
@@ -111,7 +122,7 @@ func (v *vercelPlace) Set(ctx context.Context, vals map[string]string) error {
 	}
 	var in []entry
 	for _, k := range sortedKeys(vals) {
-		in = append(in, entry{k, vals[k], "encrypted", []string{v.f["target"]}})
+		in = append(in, entry{k, vals[k], kind, []string{v.f["target"]}})
 	}
 	var out struct {
 		Failed []struct {

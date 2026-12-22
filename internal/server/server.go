@@ -188,6 +188,12 @@ func Run(cfg Config, ui fs.FS) error {
 		srv.Shutdown(ctx)
 		close(drained)
 	}()
+	if host, _, _ := net.SplitHostPort(cfg.Addr); cfg.SetupCode == "" && host != "localhost" && !net.ParseIP(host).IsLoopback() {
+		var n int
+		if a.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n) == nil && n == 0 {
+			log.Printf("WARNING: whoever opens this server first becomes its administrator. If others can reach it, stop it and set ENVX_SETUP_CODE")
+		}
+	}
 	log.Printf("%s %s listening on %s (data: %s, signup: %s)", brand.Name, brand.Version, cfg.Addr, cfg.DataDir, cfg.Signup)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

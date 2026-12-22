@@ -108,6 +108,13 @@ async function copy(text, label) {
   toast(label || 'Copied');
 }
 
+// ---------- values ----------
+// Does this look like a secret? Only used to choose helpful defaults, never to decide what is protected.
+const secretLike = (k, v) => v.length > 5 && (/(SECRET|TOKEN|PASS|PWD|PRIVATE|CREDENTIAL|SALT|API_?KEY|ACCESS_?KEY|_KEY$|^KEY$|DSN|WEBHOOK)/i.test(k) && !/(PUBLIC|PUBLISHABLE)/i.test(k) || /:\/\/[^\s/@]*:[^\s/@]+@/.test(v));
+// 32 random bytes, in letters that are safe in URLs, shells and .env files.
+const randomValue = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const isLive = (e) => ['main', 'production', 'prod', 'live'].includes(e.slug);
+
 // ---------- times ----------
 function ago(ts) {
   if (!ts) return 'never';

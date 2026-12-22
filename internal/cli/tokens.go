@@ -161,7 +161,7 @@ func cmdTrustList(args []string) {
 func cmdTrustAdd(args []string) {
 	c := newScoped()
 	var name, ref, issuer string
-	c.opt(&ref, "ref", "ref", "only this branch or tag, for example refs/heads/main")
+	c.opt(&ref, "ref", "ref", "only this branch or tag, for example main, tag:v* or pull_request")
 	c.opt(&name, "name", "name", "what to call it")
 	c.opt(&issuer, "issuer", "url", "who signs the identity tokens (GitHub or GitLab on your own server, or custom)")
 	asJSON := c.jsonFlag()
@@ -190,7 +190,7 @@ func cmdTrustAdd(args []string) {
 	}
 	fmt.Printf("Jobs of %s can now read %s of %s/%s without a token.\n", clean(pos[1]), clean(c.env), p.pf.Org, p.pf.Project)
 	if ref == "" {
-		note("every branch can, also one that somebody pushes to try something. Add --ref refs/heads/main to limit it")
+		note("every branch can, also one that somebody pushes to try something. Add --ref main to limit it")
 	}
 }
 

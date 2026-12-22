@@ -3,7 +3,7 @@
   $ErrorActionPreference = 'Stop'
   $ProgressPreference = 'SilentlyContinue'
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-  $file = 'envx-windows-amd64.exe'
+  $file = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'envx-windows-arm64.exe' } else { 'envx-windows-amd64.exe' }
   $base = 'https://github.com/brittytino/envx/releases/latest/download'
   $dir = Join-Path $env:LOCALAPPDATA 'Programs\envx'
   New-Item -ItemType Directory -Force -Path $dir | Out-Null

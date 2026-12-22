@@ -242,7 +242,8 @@ func (d *doctor) envFiles(pf *projectFile, root, cwd string) {
 		root = cwd
 	}
 	safe := 0
-	for _, f := range findEnvFiles(root) {
+	known, _ := findEnvFiles(root)
+	for _, f := range known {
 		rel := filepath.Join(filepath.FromSlash(f.rel), f.name)
 		full := filepath.Join(root, rel)
 		switch {

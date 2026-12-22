@@ -183,8 +183,20 @@ func classify(name string) (env string, ok bool) {
 	return "", false
 }
 
-func findEnvFiles(root string) []envFile {
-	var out []envFile
+// unknownEnvFile: it looks like a file with variables, but not for which environment. The person hears about it.
+func unknownEnvFile(name string) bool {
+	if name == ".envrc" || name == ".dev.vars" || (strings.HasSuffix(name, ".env") && name != ".env") {
+		return true
+	}
+	for _, bad := range []string{".example", ".sample", ".template", ".dist", ".defaults", ".bak", ".orig", ".keys", ".vault", ".schema"} {
+		if strings.Contains(name, bad) {
+			return false
+		}
+	}
+	return strings.HasPrefix(name, ".env.")
+}
+
+func findEnvFiles(root string) (out []envFile, unknown []string) {
 	filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -201,6 +213,9 @@ func findEnvFiles(root string) []envFile {
 				rel = ""
 			}
 			out = append(out, envFile{filepath.ToSlash(rel), d.Name(), env})
+		} else if unknownEnvFile(d.Name()) {
+			rel, _ := filepath.Rel(root, path)
+			unknown = append(unknown, filepath.ToSlash(rel))
 		}
 		return nil
 	})
@@ -210,7 +225,7 @@ func findEnvFiles(root string) []envFile {
 		lj := strings.HasSuffix(out[j].name, ".local")
 		return !li && lj
 	})
-	return out
+	return out, unknown
 }
 
 // serviceNames gives every folder with .env files a service name. A folder the project already knows keeps its own.
@@ -238,7 +253,12 @@ func (pf *projectFile) serviceNames(dirs []string) map[string]string {
 // scanAndImport uploads every .env file it finds. One that can't be uploaded doesn't stop the others; it is named at
 // the end together with the reason.
 func (p *project) scanAndImport(detail row, yes bool) {
-	files := findEnvFiles(p.root)
+	files, unknown := findEnvFiles(p.root)
+	if len(unknown) > 0 {
+		defer func() {
+			note("left alone, because envx can't tell which environment they are for: %s\n  Upload one with: envx push <file> -e <environment>", clean(strings.Join(unknown, ", ")))
+		}()
+	}
 	if len(files) == 0 {
 		fmt.Println("No .env files found to import.")
 		return

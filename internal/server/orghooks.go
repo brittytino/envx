@@ -30,6 +30,7 @@ var alertActions = map[string]string{
 	"rotation.due": "%d in %t should get new values", "token.expiring": "the token %t expires soon (%d)", "hook.create": "added a webhook to %t (%d)", "hook.delete": "removed a webhook to %t",
 	"hook.broken": "the webhook to %t has failed for a week: %d", "hook.gap": "audit stream to %t: %d",
 	"github.connect": "connected %p to the repository %t (%d)", "github.disconnect": "disconnected %p from %t (%d)", "github.target": "sends %t of %p %d",
+	"hosting.sync.failed": "%t of %p could not be sent: %d", "hosting.sync.recovered": "%t of %p is sent again (%d)",
 	"github.sync.failed": "%t of %p could not be sent to GitHub: %d", "github.sync.recovered": "%t of %p reaches GitHub again (%d)",
 }
 

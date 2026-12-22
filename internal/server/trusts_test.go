@@ -275,6 +275,13 @@ func TestTrustRef(t *testing.T) {
 		{"github", "release/*", gh("ref", "refs/heads/release/1\nmain"), true}, // no name in git can hold a line break
 		{"github", "v1.2", gh("ref", "refs/heads/v1x2"), false},
 		{"github", "tag:v*", gh("ref", "refs/tags/v1.2"), true},
+		{"github", "refs/heads/main", gh(), true},
+		{"github", "refs/heads/main", gh("ref", "refs/heads/x"), false},
+		{"github", "refs/heads/main", gh("ref", "refs/tags/main", "ref_type", "tag"), false},
+		{"github", "refs/tags/v*", gh("ref", "refs/tags/v1.2"), true},
+		{"github", "refs/heads/protected", gh("ref_protected", "true"), false}, // the branch with that name, not the rule
+		{"github", "refs/heads/protected", gh("ref", "refs/heads/protected"), true},
+		{"github", "refs/heads/pull_request", pr("pull_request", "refs/pull/1/merge"), false},
 		{"github", "tag:v*", gh("ref", "refs/heads/v1.2"), false},
 		{"github", "v*", gh("ref", "refs/tags/v1.2"), false},
 		{"github", "env:production", gh("environment", "production"), true},

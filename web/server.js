@@ -75,7 +75,7 @@ const GUIDE = {
   org: ['Create your organization', 'It holds the projects and the people of your team.', () => h('button', { type: 'button', onclick: newOrgModal }, 'Create')],
   people: ['Invite your team', 'You choose the role: members change dev and stage, admins change everything.', (s) => (s.org ? linkBtn(`/o/${s.org}/admin/people`, 'Invite') : null)],
   project: ['Add your first project', 'Usually one git repo. Paste a .env, or let the envx command find them all.', (s) => linkBtn(s.org ? '/o/' + s.org : '/', 'Add')],
-  backup: ['Turn on backups', 'Set ENVX_BACKUP_DIR, and keep a copy of the master key somewhere else.', () => linkBtn('/server', 'Look')],
+  backup: ['Turn on backups', 'Set ENVX_BACKUP_DIR. Then copy the backups to another machine, and the master key into your password manager: on this server alone, they are lost together with it.', () => linkBtn('/server', 'Look')],
   claude: ['Connect Claude', 'Ask it what is missing in main, or let it create a new secret. It sees names, not values.', () => linkBtn('/account', 'Connect')],
 };
 function guideNote(g) {

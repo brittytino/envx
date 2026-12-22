@@ -9,10 +9,11 @@ services:
     tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]               # only this computer; put Caddy or nginx with HTTPS in front to open it up
     volumes: ["envx-data:/data"]
     environment:
       # ENVX_PUBLIC_URL: https://env.example.com   # used for invite links + secure cookies
+      # ENVX_SETUP_CODE: ""                        # needed to create the first account; set it before others can reach this server
       # ENVX_MASTER_KEY: ""                        # generate with: envx keygen (default: auto-generated inside the volume)
       ENVX_SIGNUP: invite                          # invite | open
       # ENVX_BACKUP_DIR: /data/backups             # a checked copy every day, on by default in the image

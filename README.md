@@ -16,7 +16,7 @@ envx run -- npm run dev        # variables are injected; nothing is written to d
 
 ## Why envx
 
-- **One static binary (~12 MB)** — server, CLI and web UI together. Embedded SQLite, no database to run.
+- **One static binary (~15 MB)** — server, CLI and web UI together. Embedded SQLite, no database to run.
 - **dev → stage → main.** Every project starts with the three environments your branches already follow. `envx promote dev stage` moves new variables forward, and `main` is for admins only.
 - **Personal or team.** Every account gets a personal workspace for hobby projects; create organizations for teams, with roles and invites.
 - **Monorepo-native.** One repo → many services. Shared variables apply everywhere; each service overrides what it needs. `cd apps/api && envx run -- …` picks the right service automatically.
@@ -161,13 +161,13 @@ envx only ever updates or deletes secrets it created itself. Full guide: [docs/G
 
 ### CI (GitHub Actions example)
 
-**Without a stored token (best):** allow the repository once with `envx trust add github acme/shop -e main --ref refs/heads/main`, give the job `permissions: { id-token: write, contents: read }`, and leave `token` out below. [More](docs/ADMIN.md#ci-without-a-stored-token).
+**Without a stored token (best):** allow the repository once with `envx trust add github acme/shop -e main --ref main`, give the job `permissions: { id-token: write, contents: read }`, and leave `token` out below. [More](docs/ADMIN.md#ci-without-a-stored-token).
 
 **With a token:** `envx token create --name github-actions -e main`, saved as the repository secret `ENVX_TOKEN`.
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: brittytino/envx@main        # installs the CLI, exports the variables, masks them in logs
+- uses: brittytino/envx@v0.4.0      # installs the CLI, exports the variables, masks them in logs
   with:
     server: https://env.example.com
     token: ${{ secrets.ENVX_TOKEN }}
@@ -175,7 +175,7 @@ envx only ever updates or deletes secrets it created itself. Full guide: [docs/G
     service: api
 - run: ./deploy.sh
 ```
-Pin `@main` to a release tag for production use. Leave out `env` to only install the CLI and use `envx run -- …` yourself.
+Name a release, as here, so that nothing changes under your feet. Leave out `env` to only install the CLI and use `envx run -- …` yourself.
 
 Works for private repositories — the token is the only credential, and it can be limited to one environment and one service.
 

@@ -39,9 +39,10 @@ func envForBranch() string {
 
 func cmdPromote(args []string) {
 	c := newScoped()
-	var changed bool
+	var changed, ask bool
 	var reason string
 	c.opt(&changed, "changed", "", "also variables that have a different value there")
+	c.opt(&ask, "ask", "", "ask for each new value instead of copying it")
 	c.opt(&reason, "reason", "text", "why, shown to whoever approves the change")
 	yes := c.yesFlag()
 	pos := c.parse(args)
@@ -68,8 +69,13 @@ func cmdPromote(args []string) {
 		return m
 	}
 	from, to := read(pos[0], false), read(pos[1], true)
-	if hidden && len(pos) == 2 {
-		fail("you can't open %s, so name what you want to promote: envx promote %s %s KEY ...", pos[1], pos[0], pos[1])
+	if hidden { // closed, but the names show what is missing there
+		if len(pos) == 2 {
+			to = p.names(pos[1])
+		}
+		if changed {
+			fail("you can't open %s, so envx can't tell which values are different there. Name them: envx promote %s %s KEY ...", pos[1], pos[0], pos[1])
+		}
 	}
 	set := map[string]string{}
 	if keys := pos[2:]; len(keys) > 0 {
@@ -102,7 +108,7 @@ func cmdPromote(args []string) {
 			fmt.Printf("  change  %s\n", k)
 		case picked:
 			delete(set, k)
-		case exists && old != from[k]:
+		case exists && !hidden && old != from[k]:
 			skipped++
 		}
 	}
@@ -113,6 +119,21 @@ func cmdPromote(args []string) {
 	if len(set) == 0 {
 		fmt.Printf("Nothing to promote  [%s]\n", p.describe())
 		return
+	}
+	if ask {
+		if !isTTY() {
+			fail("--ask needs a terminal. In a script use envx set KEY=VALUE")
+		}
+		fmt.Printf("Type the value for %s. Press Enter to leave one out.\n", p.describe())
+		for _, k := range mapKeys(set) {
+			if set[k] = promptSecret("  "+k+": ", k); set[k] == "" {
+				delete(set, k)
+			}
+		}
+		if len(set) == 0 {
+			fmt.Println("Nothing to promote")
+			return
+		}
 	}
 	guardProd(p, *yes, fmt.Sprintf("Write %s to %s?", plural(len(set), "variable"), p.describe()))
 	res, err := p.upload(changes{set: set, reason: reason})

@@ -141,6 +141,7 @@ Set variables. Without =VALUE the value is asked for, or read from standard inpu
 
 - `--note <text>` what the variable is for (empty removes it)
 - `--rotate <days>` remind the team to replace the value after this many days (0 turns it off)
+- `--random` make a random value, for a new password or signing key
 - `--reason <text>` why, shown to whoever approves the change
 - `-y, --yes` don't ask
 
@@ -195,7 +196,7 @@ envx meta API_KEY --note "Stripe, live mode" --rotate 90
 
 ### `envx diff <env> <env>`
 
-Names that are missing or different between two environments.
+Names that are missing or different between two environments. If one of them is closed to you, it compares the names only.
 
 - `--json` print JSON for other programs
 
@@ -205,9 +206,10 @@ envx diff stage main
 
 ### `envx promote <from> <to> [KEY ...]`
 
-Move variables along dev -> stage -> main. Adds what is missing. Name keys to choose, or use --changed to include different values.
+Move variables along dev -> stage -> main. Adds what is missing. Name keys to choose, or use --changed to include different values. With --ask it carries over the names only and asks for each value, so that main doesn't get the keys of stage.
 
 - `--changed` also variables that have a different value there
+- `--ask` ask for each new value instead of copying it
 - `--reason <text>` why, shown to whoever approves the change
 - `-y, --yes` don't ask
 
@@ -505,15 +507,15 @@ envx trust
 
 ### `envx trust add <github|gitlab|custom> <repository>`
 
-Trust a repository's pipelines. They may read what -e and -s name, nothing else.
+Trust a repository's pipelines. They may read what -e and -s name, nothing else. --ref takes a branch (main, release/*), a tag (tag:v*), a GitHub or GitLab environment (env:production), or the words protected and pull_request. Pull requests are only let in by pull_request: give them dev, never main, because their code may come from a stranger.
 
-- `--ref <ref>` only this branch or tag, for example refs/heads/main
+- `--ref <ref>` only this branch or tag, for example main, tag:v* or pull_request
 - `--name <name>` what to call it
 - `--issuer <url>` who signs the identity tokens (GitHub or GitLab on your own server, or custom)
 - `--json` print JSON for other programs
 
 ```bash
-envx trust add github acme/shop -e main --ref refs/heads/main
+envx trust add github acme/shop -e main --ref main
 ```
 
 ### `envx trust remove <id or name>`

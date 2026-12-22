@@ -203,6 +203,15 @@ func (a *App) handlePolicyPut(w http.ResponseWriter, r *http.Request, p *Princip
 	if role != "owner" && ((next.Emergency && !o.Policy.Emergency) || (next.HistoryDays > 0 && (o.Policy.HistoryDays == 0 || next.HistoryDays < o.Policy.HistoryDays))) {
 		return errf(403, "only an owner can turn on emergency access, or have replaced values forgotten sooner")
 	}
+	if next.MainApproval && !o.Policy.MainApproval {
+		var n int
+		if err := a.db.QueryRow(`SELECT COUNT(*) FROM members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.role IN ('admin','owner') AND u.disabled=0`, o.ID).Scan(&n); err != nil {
+			return err
+		}
+		if n < 2 {
+			return errf(400, "a second person has to approve changes to main, but %s has only one admin. Invite another admin first", o.Name)
+		}
+	}
 	if next.SSOOnly && !o.Policy.SSOOnly {
 		if _, err := a.ssoReady(); err != nil {
 			return errf(400, "set up single sign-on on this server first, or nobody could get in")

@@ -74,7 +74,7 @@ Project → Settings → *Hosting providers* sends variables to Vercel, AWS and 
 GitHub Actions and GitLab can prove which repository a job belongs to. Allow yours under project → Settings → *CI without a token*, or:
 
 ```bash
-envx trust add github acme/shop -e main --ref refs/heads/main
+envx trust add github acme/shop -e main --ref main
 ```
 
 ```yaml
@@ -83,7 +83,7 @@ permissions:
   contents: read
 steps:
   - uses: actions/checkout@v5
-  - uses: brittytino/envx@main
+  - uses: brittytino/envx@v0.4.0
     with:
       server: https://env.example.com
       env: main
@@ -129,6 +129,15 @@ The first account is the server's administrator, and can add others under **Serv
 | `GET /metrics` | for Prometheus, with `Authorization: Bearer <ENVX_METRICS_TOKEN>` |
 
 **Backups.** Set `ENVX_BACKUP_DIR` (the Docker image has it on, in `/data/backups`). envx makes a copy every day, checks that it opens with the key, and keeps the last seven. If one fails, the server's administrators get an e-mail. Copy that folder to another machine too, and **keep the master key somewhere else**: without it, a backup is useless.
+
+**In Docker, the database, the backups and the key are in one volume.** If that volume is lost, everything is lost. Set this up on the first day:
+
+```bash
+# the key: once, into your password manager
+docker compose cp envx:/data/master.key ./master.key   # save it there, then delete this copy
+# the database: every night, to another machine
+docker compose exec -T envx /envx admin backup - > envx-$(date +%F).db
+```
 
 ```bash
 envx admin status                 # is everything all right

@@ -120,9 +120,10 @@ async function pageProject(org, proj, tab, query) {
     const scopeName = isNew ? svc : scopeOf(it), direct = curEnv.can_write && !curEnv.approval;
     modal(isNew ? 'Add variable' : override ? `${it.key}, only for ${svc}` : it.key, h('div', null,
       isNew ? field('Name', key) : null, field('Value', value, '${OTHER_NAME} inserts the value of another variable.'),
+      h('button', { type: 'button', class: 'sm ghost', onclick: () => { value.value = randomValue(); value.focus(); } }, icon('key'), 'Make a random one'),
       isNew && svc ? check('Shared with every service in this environment', shared) : null,
-      adds || !direct ? null : h('details', { open: !!(it.note || it.rotate_days || it.flagged) }, h('summary', null, 'Note and reminder'),
-        field('Note', note, 'Everybody who can open this environment sees it.'), field('Remind the admins to replace it', every), check('Needs a new value now', flag)),
+      !direct ? null : h('details', { open: !adds && !!(it.note || it.rotate_days || it.flagged) }, h('summary', null, 'Note and reminder'),
+        field('Note', note, 'Everybody who can open this environment sees it.'), field('Remind the admins to replace it', every), adds ? null : check('Needs a new value now', flag)),
       curEnv.approval || !curEnv.can_write ? [h('p', { class: 'live-note small' }, 'A teammate has to approve this change.'), field('Why (the reviewer sees this)', why)] : null,
       h('p', { class: 'muted small' }, `Saving to ${curEnv.name} · ${scopeName || 'shared by all services'}`)),
     (close) => [
@@ -133,11 +134,11 @@ async function pageProject(org, proj, tab, query) {
         const target = isNew ? (svc && !shared.checked ? svc : '') : scopeName, k = key.value.trim();
         let r = null;
         if (adds || value.value !== it.value) r = await api('PUT', base, { env: curEnv.slug, service: target, set: { [k]: value.value }, note: why.value });
-        if (!adds && direct) {
+        if (direct) {
           const m = {};
-          if (note.value !== (it.note || '')) m.note = note.value;
-          if (+every.value !== (it.rotate_days || 0)) m.rotate_days = +every.value;
-          if (flag.checked !== !!it.flagged && !(r && it.flagged)) m.flagged = flag.checked ? 'marked by ' + S.me.user.email : ''; // a new value clears the mark by itself
+          if (note.value !== ((!adds && it.note) || '')) m.note = note.value;
+          if (+every.value !== ((!adds && it.rotate_days) || 0)) m.rotate_days = +every.value;
+          if (!adds && flag.checked !== !!it.flagged && !(r && it.flagged)) m.flagged = flag.checked ? 'marked by ' + S.me.user.email : ''; // a new value clears the mark by itself
           if (Object.keys(m).length) await api('PATCH', base + '/meta', { env: curEnv.slug, service: target, key: k, ...m });
         }
         close(); saved(r, 'Saved'); after();
@@ -171,7 +172,7 @@ async function pageProject(org, proj, tab, query) {
     let rows = [];
     const why = h('input', { placeholder: 'Release 2.4', maxlength: 500 });
     const go2 = h('button', { type: 'button', class: 'primary', disabled: true }, 'Promote');
-    const count = () => { const n = rows.filter((r) => r.on.checked).length; go2.disabled = !n; go2.textContent = n ? `Promote ${n} to ${to.name}` : 'Promote'; };
+    const count = () => { const on = rows.filter((r) => r.on.checked), n = on.length, open = on.filter((r) => r.own && !r.val.value).length; go2.disabled = !n || !!open; go2.textContent = open ? `${open} still ${open === 1 ? 'needs' : 'need'} a value` : n ? `Promote ${n} to ${to.name}` : 'Promote'; };
     const close = modal(`${curEnv.name} → ${to.name}`, box, (c) => [h('button', { type: 'button', onclick: c }, 'Cancel'), go2]);
     go2.onclick = async () => {
       go2.disabled = true;
@@ -185,13 +186,14 @@ async function pageProject(org, proj, tab, query) {
       const [a, b] = await Promise.all([get(curEnv), to.can_read ? get(to) : seen()]);
       const have = new Map(b.map((x) => [x.key, x.value]));
       rows = a.filter((x) => have.get(x.key) !== x.value).map((x) => {
-        const isNew = !have.has(x.key), id = 'pr-' + x.key;
+        const isNew = !have.has(x.key), id = 'pr-' + x.key, own = isLive(to) && secretLike(x.key, x.value) && !x.value.includes('\n');
         const on = h('input', { type: 'checkbox', id, checked: isNew, onchange: count });
-        const val = h('input', { class: 'mono', type: 'password', autocomplete: 'off', 'aria-label': 'Value of ' + x.key + ' in ' + to.name, value: x.value, onfocus: (e) => { e.target.type = 'text'; }, onblur: (e) => { e.target.type = 'password'; } });
+        const val = h('input', { class: 'mono', type: 'password', autocomplete: 'off', 'aria-label': 'Value of ' + x.key + ' in ' + to.name, value: own ? '' : x.value, placeholder: own ? `${to.name} needs its own` : '', oninput: count, onfocus: (e) => { e.target.type = 'text'; }, onblur: (e) => { e.target.type = 'password'; } });
         const multi = x.value.includes('\n'); // an <input> would drop the line breaks
-        return { key: x.key, on, val: multi ? { value: x.value } : val, el: h('div', { class: 'promo' }, on, h('label', { for: id }, x.key, ' ', pill(isNew ? 'new' : to.can_read ? 'different value' : 'already there', isNew ? '' : 'gray')), h('div', { class: 'val' }, multi ? h('span', { class: 'muted small' }, 'Multi-line value, copied as it is') : val)) };
+        const same = own ? h('button', { type: 'button', class: 'sm ghost', onclick: () => { val.value = x.value; same.remove(); count(); } }, 'Use the same') : null;
+        return { key: x.key, own, on, val: multi ? { value: x.value } : val, el: h('div', { class: 'promo' }, on, h('label', { for: id }, x.key, ' ', pill(isNew ? 'new' : to.can_read ? 'different value' : 'already there', isNew ? '' : 'gray')), h('div', { class: 'val' }, multi ? h('span', { class: 'muted small' }, 'Multi-line value, copied as it is') : [val, same])) };
       });
-      box.replaceChildren(h('p', { class: 'muted small' }, `${svc || 'Shared'} variables. ${to.name} usually needs its own keys and addresses, so change a value here before you promote it.`),
+      box.replaceChildren(h('p', { class: 'muted small' }, `${svc || 'Shared'} variables. ` + (isLive(to) ? `Keys and passwords start empty, because ${to.name} should have its own. Then a leak in ${curEnv.name} can’t reach your real data.` : `Change a value here if ${to.name} needs its own.`)),
         rows.length ? h('div', null, rows.map((r) => r.el)) : h('p', null, `${to.name} already has everything from ${curEnv.name}.`),
         h('div', null, rows.length && (to.approval || !to.can_write) ? [h('p', { class: 'live-note small' }, `A teammate has to approve changes to ${to.name}.`), field('Why (the reviewer sees this)', why)] : null,
           svc ? h('p', { class: 'muted small' }, 'This moves only what belongs to ' + svc + '. ', linkTo(at(curEnv.slug, ''), 'Shared variables'), ' are promoted on their own.') : null));

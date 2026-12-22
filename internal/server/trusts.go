@@ -249,6 +249,12 @@ func (t *trust) clean() error {
 		return errf(400, "issuer: %v", err)
 	}
 	kind, pat := splitRef(t.Ref)
+	for _, short := range []string{pat, "tag:" + pat} { // refs/heads/main is kept as main, unless that would mean something else
+		if k, p := splitRef(short); k == kind && p == pat && t.Provider != "custom" {
+			t.Ref = short
+			break
+		}
+	}
 	if (kind == "branch" || kind == "tag" || kind == "env") && !(ciRefRe.MatchString(pat) || kind == "env" && clip(pat, 200) == pat && pat != "") {
 		return errf(400, "%q is not a branch. Use a branch like main or release/*, tag:v*, env:production, protected, or pull_request", clip(t.Ref, 80))
 	}
@@ -258,7 +264,7 @@ func (t *trust) clean() error {
 // splitRef explains the ref of a trust:
 //
 //	""             any branch
-//	"release/*"    branches with a matching name
+//	"release/*"    branches with a matching name (refs/heads/release/* means the same)
 //	"tag:v*"       tags with a matching name
 //	"env:prod"     jobs that use a GitHub or GitLab environment of this name
 //	"protected"    any protected branch or tag
@@ -269,6 +275,12 @@ func splitRef(ref string) (kind, pattern string) {
 		return "any", ""
 	case "protected", "pull_request":
 		return ref, ""
+	}
+	if b, ok := strings.CutPrefix(ref, "refs/heads/"); ok { // always a branch, also one that is called "protected"
+		return "branch", b
+	}
+	if t, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
+		return "tag", t
 	}
 	for _, k := range []string{"tag", "env"} {
 		if p, ok := strings.CutPrefix(ref, k+":"); ok {
@@ -568,7 +580,7 @@ func (a *App) pickTrust(p *Principal, org *Org, pr *Project, list []*trust, in *
 			msg += " with the environment " + clip(j.env, 100)
 		}
 		if j.pull {
-			msg += ". Pull requests need a trust of their own, because their code may come from a stranger"
+			msg += ". Pull requests need a trust of their own, because their code may come from a stranger: envx trust add with --ref pull_request, for dev only"
 		}
 		return nil, nil, &apiErr{code: 403, msg: msg}
 	}

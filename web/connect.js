@@ -60,7 +60,7 @@ function hostingCard(base, meta, isAdmin) {
       h('div', null, c.name, h('div', { class: 'muted small wrapany' }, placeText(t), t.prefix ? ` · prefix ${t.prefix}` : '')),
       h('div', null, h('span', { class: t.state === 'error' ? 'warned' : '' }, t.state === 'error' ? icon('warn') : null, t.removing ? 'being removed' : HSTATE[t.state] || 'not sent yet'),
         h('div', { class: 'muted small wrapany' }, t.state === 'error' ? [t.last_status.replace(/^error: /, ''), t.retry_at ? [' · next try ', until(t.retry_at)] : ''] : [plural(t.synced, 'variable'), t.last_sync_at ? [' · ', when(t.last_sync_at)] : '', t.deployed_at ? [' · deployed ', when(t.deployed_at)] : '']),
-        t.skipped.length ? h('details', { class: 'small' }, h('summary', { class: 'warned' }, plural(t.skipped.length, 'variable') + ' left out'), t.skipped.map((k) => h('div', null, h('b', { class: 'mono' }, k.key), ' ', k.text)),
+        leftOut(t.skipped, c.name), t.skipped.length ? h('div', null,
           t.skipped.some((k) => k.why === 'exists') ? btn('Replace the ones at ' + c.name, () => confirmBox('Replace them?', `envx writes its own values over what is at ${c.name} now, and looks after these variables from then on. The old values can’t be brought back.`, 'Replace', async () => { await api('POST', at(t) + '/replace', { names: t.skipped.filter((k) => k.why === 'exists').map((k) => k.key) }); draw(); }), 'sm') : null) : null),
       t.removing ? '' : h('div', { class: 'row tight' }, h('label', { class: 'check small', style: 'margin:0' }, h('input', { type: 'checkbox', checked: t.auto, onchange: patch(t, 'auto') }), 'Automatic'), btn('Send', async () => { await api('POST', at(t) + '/sync'); toast('On its way'); draw(); }, 'sm'), h('button', { type: 'button', class: 'sm danger', onclick: () => remove({ c, t }) }, 'Remove'))]), 'Nothing is sent yet.');
     const left = connections.filter((c) => c.token_by_left).map((c) => h('p', { class: 'live-note' }, icon('warn'), `The ${c.name} token came from ${c.token_by}, who is not here any more. Replace it.`));
@@ -71,6 +71,12 @@ function hostingCard(base, meta, isAdmin) {
       modal(`New ${c.name} token`, h('div', null, h('p', { class: 'muted small' }, 'The current one comes from ', c.token_by, ', ', when(c.token_at), '.'), field(pv.token, tok, pv.token_help)), (close) => [h('button', { type: 'button', onclick: close }, 'Cancel'), btn('Check and save', async () => { await api('PATCH', `${base}/hosting/${c.id}`, { token: tok.value }); close(); toast('Saved'); draw(); }, 'primary')]);
     }
   });
+}
+// What wasn't sent. Variables that were there before stay open: until somebody decides, the app runs with the old values.
+function leftOut(skipped, where) {
+  const there = skipped.filter((k) => k.why === 'exists').length, l = skipped.map((k) => h('div', null, h('b', { class: 'mono' }, k.key), ' ', k.text));
+  if (!l.length) return null;
+  return h('details', { class: 'small', open: !!there }, h('summary', { class: 'warned' }, there ? `${plural(there, 'variable was', 'variables were')} already at ${where}, so envx left ${there === 1 ? 'it' : 'them'} alone` : plural(l.length, 'variable') + ' left out'), l);
 }
 const secretInput = (pv) => (pv.id === 'gcp' ? h('textarea', { class: 'mono', placeholder: '{ "type": "service_account", …', spellcheck: 'false' }) : h('input', { type: 'password', autocomplete: 'off' }));
 
@@ -95,6 +101,6 @@ function hostingModal(base, meta, providers, connections, done) {
   who.onchange = draw; draw();
   modal('Send variables to a provider', h('div', null, h('div', { class: 'two' }, field('Environment', env), field('Service', svc)), field('Send to', who), box, check('Send again whenever a variable changes', auto), h('details', null, h('summary', null, 'More'), field('Put this in front of every name', prefix))),
     (close) => [h('button', { type: 'button', onclick: close }, 'Cancel'), btn('Check and send', async () => {
-      await api('POST', base + '/hosting', { ...get(), env: env.value, service: svc.value, prefix: prefix.value, auto: auto.checked, deploy: !!pv.deploy && deploy.checked, hook: deploy.checked ? hook.value : '' }); close(); toast('Connected. The variables are on their way.'); done();
+      await api('POST', base + '/hosting', { ...get(), env: env.value, service: svc.value, prefix: prefix.value, auto: auto.checked, deploy: !!pv.deploy && deploy.checked, hook: deploy.checked ? hook.value : '' }); close(); toast('Connected. Look below for what was sent.'); done();
     }, 'primary')], true);
 }
