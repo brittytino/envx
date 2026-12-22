@@ -27,6 +27,13 @@ jobs:
       - uses: actions/checkout@v5
       - run: docker build -t envx:ci .
       - run: ./scripts/smoke.sh envx:ci
+      - name: One-command server, with HTTPS and an update
+        env: { ENVX_IMAGE: "envx:ci" }
+        run: |
+          shellcheck site/*.sh
+          sh site/server.sh localhost && sh site/server.sh
+          for i in $(seq 1 15); do curl -fsk https://localhost/healthz && break; sleep 1; done
+          curl -fsk https://localhost/api/config | grep '"setup_code":true'
       # the CPU type the AWS stack uses
       - run: docker build --platform linux/arm64 -t envx:arm . && test "$(docker image inspect -f '{{.Architecture}}' envx:arm)" = arm64
 

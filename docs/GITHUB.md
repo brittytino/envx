@@ -73,8 +73,8 @@ Then either use the web UI (**Project → Settings → GitHub Actions secrets**)
 
 ```bash
 envx github connect acme/shop            # prompts for the token (hidden)
-envx github add -e production -s api     # api service, production env → repository secrets
-envx github add -e production --environment production --prefix APP_   # → "production" GitHub environment, names prefixed
+envx github add -e main -s api     # api service, main env → repository secrets
+envx github add -e main --environment production --prefix APP_   # → "production" GitHub environment, names prefixed
 envx github sync                         # push now
 envx github status
 ```
@@ -111,7 +111,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
 ```
-Alternatively skip sync entirely and fetch at run time with a scoped, read-only envx token (see the README): `envx run -e production -s api -- ./deploy.sh`.
+Alternatively skip sync entirely and fetch at run time with a scoped, read-only envx token (see the README): `envx run -e main -s api -- ./deploy.sh`.
 
 ---
 

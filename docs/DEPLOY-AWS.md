@@ -17,9 +17,26 @@ One CloudFormation stack, [`deploy/aws/envx.yaml`](../deploy/aws/envx.yaml). It 
 
 Rough cost: a t4g.micro, 20 GB of disk, one public IPv4 address and two secrets, about **$12-14 per month**. Check the AWS calculator for your region.
 
-## Deploy
+## Deploy from your browser
 
-You need the AWS CLI signed in to an account where you may create IAM roles. This is one line, so it works in PowerShell too:
+1. Sign in to the AWS console, pick your region at the top right, and open **CloudShell** (the terminal icon, or <https://console.aws.amazon.com/cloudshell/home>).
+2. Paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/aws.sh | sh
+```
+
+It shows the account, region and cost, asks for your domain, and creates nothing until you type `y`. After 5 to 10 minutes it prints the DNS record to add and the private link for your administrator account. Then turn on two-factor under **Account**.
+
+**To update envx**, run the same command again. Your data stays.
+
+You need permission to create IAM roles. An administrator user has it.
+
+## Deploy with the AWS CLI
+
+Skip this if you used CloudShell.
+
+This is one line, so it works in PowerShell too:
 
 ```
 aws cloudformation deploy --stack-name envx --template-file deploy/aws/envx.yaml --capabilities CAPABILITY_IAM --parameter-overrides DomainName=env.example.com
@@ -54,7 +71,7 @@ Then on the server: `sudo envx-update`. Test mail with `sudo envx-admin test-ema
 | On the server | |
 |---|---|
 | `sudo envx-update` | Re-read settings, pull the latest image, restart. Data is untouched; a few seconds of downtime. |
-| `sudo envx-update ghcr.io/brittytino/envx:v0.1.0` | Same, with a specific version |
+| `sudo envx-update ghcr.io/brittytino/envx:v0.2.0` | Same, with a specific version |
 | `sudo envx-admin reset-password a@b.com` | Rescue a locked-out user (also turns off their 2FA) |
 | `sudo docker logs envx` · `sudo docker logs caddy` | Logs |
 | `sudo cat /var/log/envx-bootstrap.log` | First-boot log |

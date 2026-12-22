@@ -1,6 +1,6 @@
 # Releasing
 
-Publish a GitHub release with a new tag such as `v0.1.1` on `main`. The `ci` workflow then tests everything, attaches the downloads and checksums, pushes the Docker image, and publishes to npm if a token is set.
+Publish a GitHub release with a new tag such as `v0.2.0` on `main`. The `ci` workflow then tests everything, attaches the downloads and checksums, pushes the Docker image, and publishes to npm if a token is set.
 
 ## npm, once
 

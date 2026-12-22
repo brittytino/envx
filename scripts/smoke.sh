@@ -21,11 +21,11 @@ want '"token"' "$OUT" "setup code creates the administrator"
 TOKEN=$(printf %s "$OUT" | sed -E 's/.*"token": *"([^"]+)".*/\1/')
 ORG=$(req GET /api/me | sed -E 's/.*"orgs":\[[^]]*"slug":"([^"]+)".*/\1/'); P="/api/orgs/$ORG/projects"
 want '"slug"' "$(req POST "$P" '{"name":"shop"}')" "create project"
-want 'created' "$(req PUT "$P/shop/secrets" '{"env":"development","set":{"HOST":"db","URL":"pg://${HOST}/x"}}')" "write variables"
-want 'pg://db/x' "$(req GET "$P/shop/secrets/export?env=development&format=json")" "references expand"
+want 'created' "$(req PUT "$P/shop/secrets" '{"env":"dev","set":{"HOST":"db","URL":"pg://${HOST}/x"}}')" "write variables"
+want 'pg://db/x' "$(req GET "$P/shop/secrets/export?env=dev&format=json")" "references expand"
 GH=$(req PUT "$P/shop/github" '{"repo":"acme/shop","token":"github_pat_invalid"}')
 case "$GH" in *x509*|*certificate*|*"no such host"*) echo "FAIL HTTPS to GitHub: $GH"; exit 1;; *error*) echo "ok   reaches GitHub over HTTPS ($GH)";; *) echo "FAIL $GH"; exit 1;; esac
 want 'copied' "$(docker exec "$N" /envx admin backup /data/backup.db)" "online backup"
 docker rm -f "$N" >/dev/null; start
-want 'pg://db/x' "$(req GET "$P/shop/secrets/export?env=development&format=json")" "data survives replacing the container"
+want 'pg://db/x' "$(req GET "$P/shop/secrets/export?env=dev&format=json")" "data survives replacing the container"
 echo "smoke test passed"

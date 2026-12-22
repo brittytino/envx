@@ -4,7 +4,7 @@ inputs:
   version: { description: "Release tag such as v0.1.0, or latest", default: latest }
   server: { description: "URL of your envx server", default: "" }
   token: { description: "Read-only envx token (store it as a repository secret)", default: "" }
-  env: { description: "Environment to export, e.g. production. Empty = only install the CLI", default: "" }
+  env: { description: "Environment to export, dev, stage, main, or auto to choose by branch. Empty = only install the CLI", default: "" }
   service: { description: "Service (monorepo)", default: "" }
   working-directory: { description: "Folder at or below the one holding .envx.json", default: "." }
 runs:

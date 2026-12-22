@@ -449,7 +449,21 @@ type Env struct {
 	Approval                            bool // writes need a second person
 }
 
+// envAliases lets other common names (and envx's own names before v0.2) find the standard environments.
+var envAliases = map[string]string{"development": "dev", "staging": "stage", "production": "main", "prod": "main",
+	"dev": "development", "stage": "staging", "main": "production"}
+
 func (a *App) envFor(projID, slug string) (*Env, error) {
+	e, err := a.envExact(projID, slug)
+	if err != nil && envAliases[slug] != "" {
+		if e, err2 := a.envExact(projID, envAliases[slug]); err2 == nil {
+			return e, nil
+		}
+	}
+	return e, err
+}
+
+func (a *App) envExact(projID, slug string) (*Env, error) {
 	var e Env
 	err := a.db.QueryRow(`SELECT id,slug,name,read_role,write_role,position,approval FROM environments WHERE project_id=? AND slug=?`, projID, slug).
 		Scan(&e.ID, &e.Slug, &e.Name, &e.ReadRole, &e.WriteRole, &e.Position, &e.Approval)
@@ -480,6 +494,12 @@ func (acc *Access) canRead(e *Env, serviceID string) bool {
 		return t.ServiceID == "" || t.ServiceID == serviceID
 	}
 	return rank[acc.Role] >= rank[e.ReadRole]
+}
+
+// canPropose: where a second person approves every change anyway, any member may ask for one,
+// even in an environment they can't open. They only ever see the values they typed themselves.
+func (acc *Access) canPropose(e *Env) bool {
+	return e.Approval && acc.Role != "service" && rank[acc.Role] >= rank["member"]
 }
 
 func (acc *Access) canWrite(e *Env) bool {

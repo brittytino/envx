@@ -312,6 +312,16 @@ func (a *App) writeScope(p *Principal, r *http.Request, env, svc string) (*scope
 	return sc, nil
 }
 
+// proposeScope is writeScope plus members who may only suggest changes (commit then files a request).
+// Rollback must not use it: that would copy a stored value into a request its author can read.
+func (a *App) proposeScope(p *Principal, r *http.Request, env, svc string) (*scopeCtx, error) {
+	sc, err := a.scope(p, r, env, svc)
+	if err == nil && p.User != nil && sc.acc.canPropose(sc.env) {
+		return sc, nil
+	}
+	return a.writeScope(p, r, env, svc)
+}
+
 func (a *App) auditChange(p *Principal, sc *scopeCtx, action string, res *changeResult) {
 	var parts []string
 	if len(res.Created) > 0 {
@@ -333,9 +343,12 @@ func (a *App) handleSecretsPut(w http.ResponseWriter, r *http.Request, p *Princi
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	sc, err := a.writeScope(p, r, in.Env, in.Service)
+	sc, err := a.proposeScope(p, r, in.Env, in.Service)
 	if err != nil {
 		return err
+	}
+	if in.Replace && !sc.acc.canWrite(sc.env) {
+		return errf(403, "you can propose changes to %s, but not replace everything in it", sc.env.Slug)
 	}
 	return a.commit(w, p, sc, change{Set: in.Set, Delete: in.Delete, Replace: in.Replace}, "secrets.update")
 }
@@ -350,7 +363,7 @@ func (a *App) handleSecretsImport(w http.ResponseWriter, r *http.Request, p *Pri
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	sc, err := a.writeScope(p, r, in.Env, in.Service)
+	sc, err := a.proposeScope(p, r, in.Env, in.Service)
 	if err != nil {
 		return err
 	}

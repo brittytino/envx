@@ -175,12 +175,12 @@ func (a *App) handleChangeList(w http.ResponseWriter, r *http.Request, p *Princi
 		if err := rows.Scan(&id, &env, &rr, &wr, &svc, &sum, &status, &by, &at, &rev, &rat); err != nil {
 			return err
 		}
-		if !acc.atLeast(rr) {
+		mine := strings.EqualFold(by, p.User.Email)
+		if !mine && !acc.atLeast(rr) {
 			continue
 		}
-		mine := strings.EqualFold(by, p.User.Email)
 		out = append(out, map[string]any{"id": id, "env": env, "service": svc, "summary": sum, "status": status, "created_by": by, "created_at": at,
-			"reviewed_by": rev, "reviewed_at": rat, "mine": mine, "can_review": !mine && acc.atLeast(wr)})
+			"reviewed_by": rev, "reviewed_at": rat, "mine": mine, "can_review": !mine && acc.atLeast(rr) && acc.atLeast(wr)})
 	}
 	writeJSON(w, 200, map[string]any{"changes": out})
 	return nil
@@ -206,7 +206,7 @@ func (a *App) loadChange(r *http.Request, p *Principal) (*scopeCtx, *change, str
 	if err != nil {
 		return fail(err)
 	}
-	if !acc.canRead(e, svcID) {
+	if !acc.canRead(e, svcID) && !strings.EqualFold(by, p.User.Email) {
 		return fail(errForbidden)
 	}
 	dek, err := a.dek(acc.Proj)
@@ -251,7 +251,7 @@ func (a *App) handleChangeReview(w http.ResponseWriter, r *http.Request, p *Prin
 		return errNotFound
 	case verb == "approve" && mine:
 		return errf(403, "someone else has to approve your change")
-	case !mine && !sc.acc.canWrite(sc.env):
+	case !mine && (!sc.acc.canWrite(sc.env) || !sc.acc.canRead(sc.env, sc.svcID)):
 		return errForbidden
 	}
 	// claim it first so two reviewers can't both act

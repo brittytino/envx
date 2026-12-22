@@ -189,6 +189,12 @@ CREATE TABLE change_requests(
   reviewed_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_changes_project ON change_requests(project_id, status);
+`, `
+-- dev -> stage -> main is the standard flow. Values are bound to the environment's id, so renaming is safe,
+-- and the old names keep working as aliases (server.envAliases).
+UPDATE environments SET slug='dev', name='Dev' WHERE slug='development' AND NOT EXISTS(SELECT 1 FROM environments e WHERE e.project_id=environments.project_id AND e.slug='dev');
+UPDATE environments SET slug='stage', name='Stage' WHERE slug='staging' AND NOT EXISTS(SELECT 1 FROM environments e WHERE e.project_id=environments.project_id AND e.slug='stage');
+UPDATE environments SET slug='main', name='Main' WHERE slug='production' AND NOT EXISTS(SELECT 1 FROM environments e WHERE e.project_id=environments.project_id AND e.slug='main');
 `}
 
 // Open opens (creating if needed) the database under dataDir.

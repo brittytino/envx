@@ -22,6 +22,19 @@ function h(tag, props, ...kids) {
   kids.forEach(add);
   return el;
 }
+// One drawn icon set (24px grid, 1.5 stroke) so nothing depends on the system's emoji.
+const ICONS = {
+  eye: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', edit: 'M4 20l1-4L16.5 4.5l3 3L8 19zM14.5 6.5l3 3',
+  history: 'M4 5v5h5M4.6 10A8 8 0 1 1 4 13M12 8v5l3 2', branch: 'M5 4v8a4 4 0 0 0 4 4h10M15 12l4 4-4 4', lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3', plus: 'M12 5v14M5 12h14', paste: 'M12 15V4M8 8l4-4 4 4M5 14v6h14v-6',
+  people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-4 3-6 6.5-6s5.9 2 6.5 6M16 4.500a3.3 3.3 0 0 1 0 6.200M18 14.500c2 .9 3.2 2.8 3.5 5.5', log: 'M5 4h14v16H5zM8.5 9h7M8.5 13h7M8.5 17h4', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.500c.8-4.2 3.5-6 7.5-6s6.7 1.8 7.5 6',
+  check: 'M5 12.500l4.5 4.500L19 7', close: 'M6 6l12 12M18 6L6 18', arrow: 'M5 12h14M13 6l6 6-6 6', shield: 'M12 3l7.5 3v5.500c0 4.5-3 7.7-7.5 9.5-4.5-1.8-7.5-5-7.5-9.500V6z',
+};
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p);
+  return s;
+}
+const iconBtn = (name, label, onclick) => h('button', { class: 'icon ghost sm', title: label, 'aria-label': label, onclick }, icon(name));
 const mount = (...nodes) => { $app.replaceChildren(...nodes); window.scrollTo(0, 0); };
 const go = (path) => { location.hash = '#' + path; };
 const enc = encodeURIComponent;
@@ -54,7 +67,7 @@ async function copy(text, label) {
     const ta = h('textarea', { value: text }); document.body.append(ta); ta.select();
     try { document.execCommand('copy'); } finally { ta.remove(); }
   }
-  toast((label || 'Copied') + ' ✓');
+  toast(label || 'Copied');
 }
 
 function ago(ts) {
@@ -68,13 +81,25 @@ function ago(ts) {
 }
 
 function modal(title, body, actions) {
-  const close = () => ov.remove();
+  const back = document.activeElement;
+  const close = () => { ov.remove(); if (back && back.isConnected) back.focus(); };
   const ov = h('div', { class: 'overlay', onclick: (e) => { if (e.target === ov) close(); } },
-    h('div', { class: 'modal', role: 'dialog', 'aria-label': title },
-      h('h2', null, title), body,
+    h('div', { class: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: '-1' },
+      h('div', { class: 'modal-head' }, h('h2', null, title), iconBtn('close', 'Close', () => close())), body,
       actions ? h('div', { class: 'actions' }, actions(close)) : null));
+  ov.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    if (e.key === 'Enter' && (e.target.matches('input:not([type=checkbox])') || (e.target.matches('textarea') && (e.ctrlKey || e.metaKey)))) {
+      const b = ov.querySelector('.actions .primary'); if (b && !b.disabled) { e.preventDefault(); b.click(); }
+    }
+    if (e.key === 'Tab') { // keep the keyboard inside the dialog
+      const f = [...ov.querySelectorAll('button,input,textarea,select,a[href]')].filter((x) => !x.disabled && x.offsetParent);
+      const edge = e.shiftKey ? f[0] : f[f.length - 1];
+      if (document.activeElement === edge || document.activeElement === ov.firstChild) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
+    }
+  });
   document.body.append(ov);
-  const first = ov.querySelector('input,textarea,select'); if (first) first.focus();
+  (ov.querySelector('.modal input:not([readonly]),.modal textarea,.modal select') || ov.firstChild).focus();
   return close;
 }
 
@@ -94,13 +119,13 @@ function layout(org, ...content) {
   const sel = h('select', { 'aria-label': 'Organization', onchange: (e) => {
     if (e.target.value === '__new') { e.target.value = org || ''; newOrgModal(); } else go('/o/' + e.target.value);
   } },
-    S.me.orgs.map((o) => h('option', { value: o.slug, selected: o.slug === org }, (o.personal ? '👤 ' : '') + o.name)),
-    h('option', { value: '__new' }, '＋ New organization'));
+    S.me.orgs.map((o) => h('option', { value: o.slug, selected: o.slug === org }, o.name)),
+    h('option', { value: '__new' }, 'New organization…'));
   return h('div', null,
     h('header', { class: 'top' },
-      h('a', { class: 'brand', href: '#/' }, h('img', { src: 'icon.svg', alt: '' }), 'envx'),
+      h('a', { class: 'brand', href: '#/' }, h('span', { class: 'mark' }, 'env/x')),
       sel, h('span', { class: 'spacer' }),
-      h('a', { href: '#/account', class: 'btn sm ghost', title: S.me.user.email }, '⚙ Account')),
+      h('a', { href: '#/account', class: 'btn sm ghost', title: S.me.user.email, 'aria-label': 'Account' }, icon('user'), h('span', { class: 'wide' }, 'Account'))),
     h('main', { class: 'wrap' }, ...content));
 }
 
@@ -122,9 +147,9 @@ function authCard(title, sub, fields, submitLabel, onSubmit, footer, extra) {
     const btn = form.querySelector('button.primary'); btn.disabled = true;
     try { await onSubmit(); } catch (x) { err.textContent = x.message; } finally { btn.disabled = false; }
   } }, fields, err, h('button', { class: 'primary', type: 'submit', style: 'width:100%' }, submitLabel));
-  return h('div', { class: 'narrow card' },
-    h('div', { class: 'row' }, h('img', { src: 'icon.svg', width: 28, height: 28, alt: '' }), h('h1', null, title)),
-    h('p', { class: 'muted' }, sub), extra || null, form, h('p', { class: 'small muted' }, footer));
+  return h('div', { class: 'first' }, h('div', { class: 'art', 'aria-hidden': 'true' }, h('img', { src: 'art.webp', alt: '' }), h('p', null, 'One .', h('em', null, 'en'), 'v for everyone')), h('main', { class: 'desk' },
+    h('h1', null, title),
+    h('p', { class: 'muted' }, sub), extra || null, form, h('p', { class: 'small muted' }, footer)));
 }
 
 function githubButton(invite) {
@@ -183,7 +208,7 @@ async function pageSignup(inviteToken, query) {
   const code = first && S.cfg.setup_code ? h('input', { class: 'mono', required: true, autocomplete: 'off', value: (query && query.get('code')) || '' }) : null;
   const fields = h('div', null, code ? [h('label', null, 'Setup code (from the server operator)'), code] : null, h('label', null, 'Name'), name, h('label', null, 'Email'), email, h('label', null, 'Password'), pass);
   const title = first ? 'Set up envx' : invite ? 'Join ' + invite.org : 'Create account';
-  const sub = first ? 'Create the first account — it becomes the administrator of this server.' : invite ? 'You were invited as ' + invite.role + '.' : 'Free and open source.';
+  const sub = first ? 'The first account becomes the administrator of this server.' : invite ? 'You were invited as ' + invite.role + '.' : 'Free and open source.';
   mount(authCard(title, sub, fields, 'Create account', async () => {
     await api('POST', '/auth/signup', { name: name.value, email: email.value, password: pass.value, invite: code ? code.value.trim() : inviteToken || '' });
     await loadMe(); S.cfg.first_run = false;
@@ -199,20 +224,20 @@ async function pageOrg(org) {
   const me = S.me.orgs.find((o) => o.slug === org);
   const head = h('div', { class: 'row' },
     h('h1', { class: 'grow' }, me.name, ' ', me.personal ? h('span', { class: 'pill gray' }, 'personal') : null),
-    me.personal ? null : h('a', { class: 'btn sm', href: `#/o/${org}/members` }, '👥 Members'),
-    rank(role) >= rank('admin') ? h('a', { class: 'btn sm', href: `#/o/${org}/audit` }, '🧾 Audit log') : null,
-    rank(role) >= rank('member') ? h('button', { class: 'primary', onclick: () => newProjectModal(org) }, '＋ New project') : null);
+    me.personal ? null : h('a', { class: 'btn sm', href: `#/o/${org}/members` }, icon('people'), 'Members'),
+    rank(role) >= rank('admin') ? h('a', { class: 'btn sm', href: `#/o/${org}/audit` }, icon('log'), 'Activity') : null,
+    rank(role) >= rank('member') ? h('button', { class: 'primary', onclick: () => newProjectModal(org) }, icon('plus'), 'New project') : null);
   const body = projects.length
-    ? h('div', { class: 'grid' }, projects.map((p) => h('a', { class: 'card', href: `#/o/${org}/p/${p.slug}` },
-        h('h2', null, p.name), h('div', { class: 'muted small' }, p.repo_url || 'no repository linked'),
-        h('div', { class: 'row', style: 'margin-top:.6rem' },
-          h('span', { class: 'pill' }, p.variables + ' variables'),
-          p.services ? h('span', { class: 'pill gray' }, p.services + ' services') : null))))
-    : h('div', { class: 'card empty' }, h('h2', null, 'No projects yet'),
-        h('p', null, 'A project is usually one git repo. Create one here, or from your terminal:'),
+    ? h('div', { class: 'ledger' }, projects.map((p) => h('a', { href: `#/o/${org}/p/${p.slug}` },
+        h('h2', null, p.name), h('span', { class: 'muted small repo' }, (p.repo_url || '').replace(/^https?:\/\//, '')),
+        h('span', { class: 'small' }, plural(p.variables, 'variable'), p.services ? ' · ' + plural(p.services, 'service') : ''), icon('arrow'))))
+    : h('div', { class: 'blank' }, h('h2', null, 'No projects yet'),
+        h('p', null, 'A project is usually one git repo. Create one here, or let your terminal find the .env files you already have:'),
         h('pre', null, 'envx login\ncd your-repo\nenvx init --create --scan   # imports every .env it finds'));
   mount(layout(org, head, h('div', { style: 'height:.8rem' }), body));
 }
+
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
 
 function newProjectModal(org) {
   const name = h('input', { placeholder: 'shop', maxlength: 60 });
@@ -221,7 +246,7 @@ function newProjectModal(org) {
   modal('New project', h('div', null,
     h('label', null, 'Project name'), name,
     h('label', null, 'Repository URL'), repo,
-    h('label', null, 'Services (monorepo, optional) — one "name: path" per line'), svcs,
+    h('label', null, 'Services, if one repo holds several (optional). One "name: folder" per line'), svcs,
     h('p', { class: 'muted small' }, 'Private repos are fine: envx never reads your code, and secrets never touch git.')),
   (close) => [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
     const services = svcs.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
@@ -253,15 +278,19 @@ async function pageProject(org, proj, tab, query) {
   const curEnv = envs.find((e) => e.slug === env) || envs[0];
   const nav = (e, s) => go(`/o/${org}/p/${proj}?env=${enc(e)}&svc=${enc(s)}`);
 
-  const envTabs = h('div', { class: 'tabs' }, envs.map((e) => h('button', {
-    class: 'tab' + (e.slug === curEnv.slug ? ' on' : '') + (e.can_read ? '' : ' lock'), onclick: () => nav(e.slug, svc),
-  }, e.can_read ? '' : '🔒', e.name)));
+  const next = envs[envs.indexOf(curEnv) + 1];
+  const canSend = (e) => (e.can_read && e.can_write) || e.can_propose;
+  const isLive = (e) => ['main', 'production'].includes(e.slug);
+  const envTabs = h('div', { class: 'flow' }, h('div', { class: 'tabs' }, envs.map((e, i) => [i ? h('i', { 'aria-hidden': 'true' }) : null, h('button', {
+    'aria-pressed': String(e.slug === curEnv.slug), class: 'tab' + (e.slug === curEnv.slug ? ' on' : '') + (isLive(e) ? ' live' : '') + (e.can_read ? '' : ' lock'), onclick: () => nav(e.slug, svc),
+  }, e.can_read ? null : icon('lock'), e.name)])), h('span', { class: 'spacer' }),
+    next && curEnv.can_read ? h('button', { id: 'promote', onclick: () => promoteModal(next), disabled: !canSend(next), title: canSend(next) ? '' : `Only ${next.write_role}s can change ${next.name}. Turn on approval in Settings and members can propose changes.` }, 'Promote to ' + next.name, icon('arrow')) : null);
   const svcSel = meta.services.length ? h('select', { 'aria-label': 'Service', onchange: (e) => nav(curEnv.slug, e.target.value) },
     h('option', { value: '' }, 'Shared (all services)'),
     meta.services.map((s) => h('option', { value: s.name, selected: s.name === svc }, s.name + (s.path ? '  ·  ' + s.path : '')))) : null;
 
   const list = h('div');
-  const search = h('input', { type: 'search', placeholder: 'Filter variables…', 'aria-label': 'Filter', oninput: () => draw() });
+  const search = h('input', { type: 'search', placeholder: 'Find a variable', 'aria-label': 'Find a variable', id: 'find', oninput: () => draw() });
   let items = [], canWrite = false;
 
   const base = `/orgs/${enc(org)}/projects/${enc(proj)}/secrets`;
@@ -269,7 +298,8 @@ async function pageProject(org, proj, tab, query) {
   const scopeOf = (it) => (it.scope === 'shared' ? '' : it.scope);
 
   async function reload() {
-    if (!curEnv.can_read) { list.replaceChildren(h('div', { class: 'card empty' }, '🔒 You need the ', h('b', null, curEnv.read_role), ' role to view ', curEnv.name, '.')); return; }
+    if (!curEnv.can_read) { list.replaceChildren(h('div', { class: 'blank' }, h('h2', null, curEnv.name + ' is locked'), h('p', null, `Only ${curEnv.read_role}s can see these values.`, curEnv.can_propose ? ' You can still propose a change. An admin sees it and decides.' : ''),
+      curEnv.can_propose ? h('button', { class: 'primary', onclick: () => editModal(null) }, 'Propose a change') : null)); return; }
     try {
       const r = await api('GET', `${base}?env=${enc(curEnv.slug)}&service=${enc(svc)}&resolved=1`);
       items = r.secrets; canWrite = r.can_write; draw();
@@ -279,41 +309,58 @@ async function pageProject(org, proj, tab, query) {
   function draw() {
     const f = search.value.trim().toLowerCase();
     const shown = items.filter((i) => !f || i.key.toLowerCase().includes(f));
-    if (!items.length) return list.replaceChildren(h('div', { class: 'card empty' }, h('h2', null, 'No variables yet'),
-      h('p', null, canWrite ? 'Add your first variable or paste a whole .env file.' : 'Nothing here yet.')));
-    list.replaceChildren(h('div', { class: 'vars' }, shown.map(row)));
+    if (!items.length) return list.replaceChildren(blank());
+    list.replaceChildren(shown.length ? h('div', { class: 'vars' }, shown.map(row)) : h('div', { class: 'blank' }, h('p', null, `Nothing matches “${search.value.trim()}”.`)));
+  }
+
+  // An empty environment explains the next step instead of just being empty.
+  function blank() {
+    const before = envs[envs.indexOf(curEnv) - 1];
+    if (before) return h('div', { class: 'blank' }, h('h2', null, curEnv.name + ' is empty'),
+      h('p', null, before.can_read && canSend(curEnv) ? `Bring the variables over from ${before.name}, and give the ones that differ their own value.` : 'Nothing here yet.'),
+      before.can_read && canSend(curEnv) ? h('button', { class: 'primary', onclick: () => nav(before.slug, svc) }, 'Start from ' + before.name) : null);
+    const step = (n, t, ...x) => h('li', null, h('span', { class: 'n' }, n), h('div', null, h('h3', null, t), ...x));
+    const cmd = (t) => h('div', { class: 'cmd' }, h('pre', null, t), iconBtn('copy', 'Copy', () => copy(t)));
+    return h('ol', { class: 'steps' },
+      step('1', 'Bring your .env', h('p', { class: 'muted' }, canWrite ? 'Drop the file here, or paste it. Nothing is stored in git.' : 'A teammate with write access adds the first variables.'),
+        canWrite ? h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => importModal() }, icon('paste'), 'Add a .env file'), h('button', { onclick: () => editModal(null) }, 'Type one in')) : null),
+      step('2', 'Connect your repo', h('p', { class: 'muted' }, 'In the folder of your project. This adds one small file without secrets, which you commit.'),
+        cmd(`envx login --web --server ${location.origin}\nenvx init --org ${org} --project ${proj}`),
+        h('p', { class: 'small' }, h('a', { href: 'https://github.com/brittytino/envx#quick-start-your-repo', target: '_blank', rel: 'noopener' }, 'Install the envx command'), ' first if you don’t have it.')),
+      step('3', 'Start your app with it', cmd('envx run -- npm run dev'), h('p', { class: 'muted small' }, 'Any command works, in any language.')),
+      meta.org.personal ? null : step('4', 'Invite the team', h('p', { class: 'muted' }, 'They get the same values the moment they join.'), h('a', { class: 'btn', href: `#/o/${org}/members` }, icon('people'), 'Members')));
   }
 
   function row(it) {
-    const val = h('div', { class: 'v', title: 'Tap to reveal' }, '••••••••••');
+    const val = h('div', { class: 'v', title: 'Show value' }, '••••••••••');
     let open = false;
-    const toggle = () => { open = !open; val.textContent = open ? it.value : '••••••••••'; val.classList.toggle('open', open); };
+    const toggle = () => { open = !open; val.textContent = open ? it.value || '(empty)' : '••••••••••'; val.classList.toggle('open', open); eye.setAttribute('aria-pressed', open); };
+    const eye = iconBtn('eye', 'Show ' + it.key, toggle);
     val.onclick = toggle;
     const inherited = svc && it.scope === 'shared';
     return h('div', { class: 'var' },
       h('div', { class: 'k' }, it.key, ' ', svc ? h('span', { class: 'pill ' + (inherited ? 'gray' : '') }, inherited ? 'shared' : svc) : null),
       val,
       h('div', { class: 'acts' },
-        h('button', { class: 'icon ghost sm', title: 'Reveal', onclick: toggle }, '👁'),
-        h('button', { class: 'icon ghost sm', title: 'Copy value', onclick: () => copy(it.value, 'Value copied') }, '⧉'),
-        canWrite && inherited ? h('button', { class: 'icon ghost sm', title: 'Override for ' + svc, onclick: () => editModal({ ...it, scope: svc }, true) }, '↳') : null,
-        canWrite ? h('button', { class: 'icon ghost sm', title: 'Edit', onclick: () => editModal(it) }, '✎') : null,
-        h('button', { class: 'icon ghost sm', title: 'History', onclick: () => historyModal(it) }, '↺')),
-      h('div', { class: 'meta' }, `v${it.version} · ${it.updated_by || '—'} · ${ago(it.updated_at)}`));
+        eye, iconBtn('copy', 'Copy value', () => copy(it.value, 'Value copied')),
+        canWrite && inherited ? iconBtn('branch', 'Override for ' + svc, () => editModal({ ...it, scope: svc }, true)) : null,
+        canWrite ? iconBtn('edit', 'Edit', () => editModal(it)) : null,
+        iconBtn('history', 'History', () => historyModal(it))),
+      h('div', { class: 'meta' }, `Version ${it.version} · ${it.updated_by || 'unknown'} · ${ago(it.updated_at)}`));
   }
 
-  function editModal(it, override) {
+  function editModal(it, override, name) {
     const isNew = !it;
-    const key = h('input', { value: it ? it.key : '', readOnly: !isNew, placeholder: 'DATABASE_URL', autocapitalize: 'characters', spellcheck: 'false', class: 'mono' });
+    const key = h('input', { value: it ? it.key : name || '', readOnly: !isNew, placeholder: 'DATABASE_URL', autocapitalize: 'characters', spellcheck: 'false', class: 'mono' });
     const value = h('textarea', { spellcheck: 'false', autocomplete: 'off' });
     value.value = it && !override ? it.value : (it ? it.value : '');
     const shared = h('input', { type: 'checkbox' });
     const scopeName = isNew ? (svc || '') : scopeOf(it);
     modal(isNew ? 'Add variable' : override ? 'Override ' + it.key + ' for ' + svc : 'Edit ' + it.key, h('div', null,
       h('label', null, 'Name'), key, h('label', null, 'Value'), value,
-      isNew && svc ? h('label', { class: 'check' }, shared, 'Shared — available to every service in this environment') : null,
-      h('p', { class: 'muted small' }, 'Tip: ${OTHER_NAME} inserts the value of another variable.'),
-      curEnv.approval ? h('p', { class: 'small' }, '🛡 Changes here need a teammate\'s approval.') : null,
+      isNew && svc ? h('label', { class: 'check' }, shared, 'Shared with every service in this environment') : null,
+      h('p', { class: 'muted small' }, '${OTHER_NAME} inserts the value of another variable.'),
+      curEnv.approval ? h('p', { class: 'live-note small' }, 'A teammate has to approve this change.') : null,
       h('p', { class: 'muted small' }, `Saving to ${curEnv.name} · ${(isNew && svc && shared.checked) ? 'shared' : (scopeName || 'shared')}`)),
     (close) => [
       !isNew && !override ? h('button', { class: 'danger', onclick: () => { close(); delVar(it); } }, 'Delete') : null,
@@ -323,14 +370,59 @@ async function pageProject(org, proj, tab, query) {
         const target = isNew ? (svc && !shared.checked ? svc : '') : scopeName;
         try {
           const r = await api('PUT', base, { env: curEnv.slug, service: target, set: { [key.value.trim()]: value.value } });
-          close(); saved(r, 'Saved'); reload();
+          close(); saved(r, 'Saved'); reload().then(pending);
         } catch (e) { fail(e); }
       } }, 'Save')]);
   }
 
+  // Move variables one step along dev -> stage -> main. New ones are preselected; different values are a choice.
+  const drift = () => api('GET', `${base}/drift?service=${enc(svc)}`);
+  // The button says how many names the next environment doesn't have yet.
+  async function pending() {
+    const b = document.getElementById('promote'); if (!b || b.disabled) return;
+    try {
+      const there = new Set((await drift()).keys.filter((k) => k.present[next.slug]).map((k) => k.key));
+      const n = items.filter((i) => i.scope === (svc || 'shared') && !there.has(i.key)).length;
+      b.querySelector('.count')?.remove(); if (n) b.append(h('span', { class: 'count', title: `${n} not in ${next.name} yet` }, n));
+    } catch { /* only a hint */ }
+  }
+
+  async function promoteModal(to) {
+    const box = h('div', null, h('p', { class: 'muted' }, 'Comparing…'));
+    let rows = [];
+    const go2 = h('button', { class: 'primary', disabled: true }, 'Promote');
+    const count = () => { const n = rows.filter((r) => r.on.checked).length; go2.disabled = !n; go2.textContent = n ? `Promote ${n} to ${to.name}` : 'Promote'; };
+    modal(`${curEnv.name} → ${to.name}`, box, (close) => [h('button', { onclick: close }, 'Cancel'), go2]);
+    go2.onclick = async () => {
+      go2.disabled = true;
+      const set = Object.fromEntries(rows.filter((r) => r.on.checked).map((r) => [r.key, r.val.value]));
+      try { const r = await api('PUT', base, { env: to.slug, service: svc, set }); document.querySelectorAll('.overlay').forEach((o) => o.remove()); saved(r, 'Promoted to ' + to.name); if (!r.pending) nav(to.slug, svc); } catch (e) { fail(e); count(); }
+    };
+    try {
+      const get = async (e) => (await api('GET', `${base}?env=${enc(e.slug)}&service=${enc(svc)}`)).secrets;
+      // Without read access to the target we only know which names exist there, not their values.
+      const seen = async () => (await drift()).keys.filter((k) => k.present[to.slug]).map((k) => ({ key: k.key, value: null }));
+      const [a, b] = await Promise.all([get(curEnv), to.can_read ? get(to) : seen()]);
+      const have = new Map(b.map((x) => [x.key, x.value]));
+      const todo = a.filter((x) => have.get(x.key) !== x.value);
+      rows = todo.map((x) => {
+        const isNew = !have.has(x.key);
+        const on = h('input', { type: 'checkbox', id: 'pr-' + x.key, checked: isNew, onchange: count });
+        const val = h('input', { class: 'mono', type: 'password', autocomplete: 'off', 'aria-label': 'Value of ' + x.key + ' in ' + to.name, value: x.value, onfocus: (e) => { e.target.type = 'text'; }, onblur: (e) => { e.target.type = 'password'; } });
+        const multi = x.value.includes('\n'); // an <input> would drop the line breaks
+        return { key: x.key, on, val: multi ? { value: x.value } : val, el: h('div', { class: 'promo' }, on, h('label', { for: 'pr-' + x.key }, x.key, ' ', h('span', { class: 'pill' + (isNew ? '' : ' gray') }, isNew ? 'new' : to.can_read ? 'different value' : 'already there')), h('div', { class: 'val' }, multi ? h('span', { class: 'muted small' }, 'Multi-line value, copied as it is') : val)) };
+      });
+      box.replaceChildren(h('p', { class: 'muted small' }, `${svc || 'Shared'} variables. ${to.name} usually needs its own keys and addresses, so change a value here before you promote it.`),
+        rows.length ? h('div', null, rows.map((r) => r.el)) : h('p', null, `${to.name} already has everything from ${curEnv.name}.`),
+        h('div', null, to.approval ? h('p', { class: 'live-note small' }, `A teammate has to approve changes to ${to.name}.`) : null,
+          svc ? h('p', { class: 'muted small' }, 'This moves only what belongs to ' + svc + '. ', h('a', { href: `#/o/${org}/p/${proj}?env=${enc(curEnv.slug)}` }, 'Shared variables'), ' are promoted on their own.') : null));
+      count();
+    } catch (e) { box.replaceChildren(h('p', { class: 'err' }, e.message)); }
+  }
+
   function delVar(it) {
     confirmBox('Delete ' + it.key + '?', `This removes it from ${curEnv.name} (${it.scope}). You can restore it from history.`, 'Delete', async () => {
-      try { saved(await api('PUT', base, { env: curEnv.slug, service: scopeOf(it), delete: [it.key] }), 'Deleted'); reload(); } catch (e) { fail(e); }
+      try { saved(await api('PUT', base, { env: curEnv.slug, service: scopeOf(it), delete: [it.key] }), 'Deleted'); reload().then(pending); } catch (e) { fail(e); }
     });
   }
 
@@ -347,33 +439,50 @@ async function pageProject(org, proj, tab, query) {
           return h('tr', null, h('td', null, 'v' + v.version),
             h('td', null, v.action, h('div', { class: 'muted small' }, v.by + ' · ' + ago(v.at))), cell,
             h('td', null, canWrite ? h('button', { class: 'sm', onclick: async () => {
-              try { saved(await api('POST', `${base}/rollback`, { env: curEnv.slug, service: scopeOf(it), key: it.key, version: v.version }), 'Restored v' + v.version); document.querySelector('.overlay')?.remove(); reload(); } catch (e) { fail(e); }
+              try { saved(await api('POST', `${base}/rollback`, { env: curEnv.slug, service: scopeOf(it), key: it.key, version: v.version }), 'Restored v' + v.version); document.querySelector('.overlay')?.remove(); reload().then(pending); } catch (e) { fail(e); }
             } }, 'Restore') : null));
         })));
     } catch (e) { box.replaceChildren(h('p', { class: 'err' }, e.message)); }
   }
 
-  function importModal() {
-    const ta = h('textarea', { placeholder: 'DATABASE_URL=postgres://…\nAPI_KEY=…', style: 'min-height:200px', spellcheck: 'false' });
-    const ow = h('input', { type: 'checkbox' });
-    modal('Paste a .env file', h('div', null, ta, h('label', { class: 'check' }, ow, 'Overwrite existing values')),
+  function importModal(text) {
+    const ta = h('textarea', { placeholder: 'DATABASE_URL=postgres://…\nAPI_KEY=…', style: 'min-height:200px', spellcheck: 'false', 'aria-label': 'Contents of the .env file', value: text || '', oninput: () => look() });
+    const ow = h('input', { type: 'checkbox' }), note = h('p', { class: 'small muted' });
+    const file = h('input', { type: 'file', hidden: true, onchange: async () => { if (file.files[0]) { ta.value = await file.files[0].text(); look(); } } });
+    const names = () => [...new Set([...ta.value.matchAll(/^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=/gm)].map((m) => m[1]))];
+    const look = () => {
+      const n = names(), old = n.filter((k) => items.some((i) => i.key === k && (i.scope === 'shared' ? !svc : true)));
+      note.textContent = n.length ? `${plural(n.length, 'variable')} found` + (old.length ? `, ${old.length} already here` : '') : `Goes into ${curEnv.name} · ${svc || 'shared'}.`;
+    };
+    look();
+    modal('Add a .env file', h('div', null, h('div', { class: 'row', style: 'margin-bottom:.6rem' }, h('button', { onclick: () => file.click() }, icon('paste'), 'Choose a file'), h('span', { class: 'muted small' }, 'or paste it below'), file), ta, note, h('label', { class: 'check' }, ow, 'Overwrite values that are already here'),
+      curEnv.approval ? h('p', { class: 'live-note small' }, 'A teammate has to approve this change.') : null),
       (close) => [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
         try {
           const r = await api('POST', `${base}/import`, { env: curEnv.slug, service: svc, content: ta.value, overwrite: ow.checked });
-          close(); saved(r, `${r.created.length} added, ${r.updated.length} updated`); reload();
+          close(); saved(r, `${r.created.length} added, ${r.updated.length} updated`); reload().then(pending);
         } catch (e) { fail(e); }
       } }, 'Import')]);
   }
 
-  const toolbar = h('div', { class: 'row', style: 'margin:.7rem 0' },
+  const toolbar = h('div', { class: 'row bar' + (curEnv.can_read ? '' : ' shut') },
     svcSel, h('div', { class: 'grow' }, search),
-    h('button', { onclick: async () => { try { await copy(await api('GET', `${base}/export?env=${enc(curEnv.slug)}&service=${enc(svc)}&format=env`), '.env copied'); } catch (e) { fail(e); } }, title: 'Copy as .env' }, '⧉ .env'),
-    h('button', { onclick: importModal, disabled: !curEnv.can_write }, '⇪ Paste .env'),
-    h('button', { class: 'primary', onclick: () => editModal(null), disabled: !curEnv.can_write }, '＋ Add'));
+    h('button', { onclick: async () => { try { await copy(await api('GET', `${base}/export?env=${enc(curEnv.slug)}&service=${enc(svc)}&format=env`), '.env copied'); } catch (e) { fail(e); } }, title: 'Copy everything as a .env file', disabled: !curEnv.can_read }, icon('copy'), 'Copy all'),
+    h('button', { onclick: () => importModal(), disabled: !canSend(curEnv) }, icon('paste'), 'Add file'),
+    h('button', { class: 'primary', onclick: () => editModal(null), disabled: !canSend(curEnv) }, icon('plus'), 'Add'));
 
-  mount(layout(org, ...projectHead(org, proj, meta, ''), envTabs, toolbar, list,
-    meta.services.length && !svc ? h('p', { class: 'muted small' }, 'Shared variables apply to every service; a service can override any of them.') : null));
-  reload();
+  mount(layout(org, ...projectHead(org, proj, meta, ''), envTabs,
+    isLive(curEnv) ? h('p', { class: 'live-note small' }, curEnv.name + ' is what your customers use. ', curEnv.approval ? 'Changes wait for a second person.' : rank(meta.role) >= rank('admin') && !meta.org.personal ? [h('a', { href: `#/o/${org}/p/${proj}/settings` }, 'Turn on approval'), ' so a second person checks every change.'] : null) : null,
+    toolbar, list,
+    meta.services.length && !svc ? h('p', { class: 'muted small' }, 'Shared variables apply to every service. A service can override any of them.') : null));
+  // drop a .env anywhere on the page
+  if (curEnv.can_write) {
+    $app.firstChild.addEventListener('dragover', (e) => { e.preventDefault(); list.classList.add('drop'); });
+    $app.firstChild.addEventListener('dragleave', (e) => { if (!e.relatedTarget) list.classList.remove('drop'); });
+    $app.firstChild.addEventListener('drop', async (e) => { e.preventDefault(); list.classList.remove('drop'); const f = e.dataTransfer.files[0]; if (f) f.size > 1e6 ? toast('That file is too large for a .env', true) : importModal(await f.text()); });
+  }
+  await reload(); pending();
+  if (query.get('add') && canSend(curEnv)) { history.replaceState(null, '', `#/o/${org}/p/${proj}?env=${enc(curEnv.slug)}&svc=${enc(svc)}`); editModal(null, false, query.get('add')); }
 }
 
 // ---------- project: compare (drift) ----------
@@ -383,12 +492,18 @@ async function pageCompare(org, proj, meta, query) {
   const svcSel = meta.services.length ? h('select', { onchange: (e) => go(`/o/${org}/p/${proj}/compare?svc=${enc(e.target.value)}`) },
     h('option', { value: '' }, 'Shared only'), meta.services.map((s) => h('option', { value: s.name, selected: s.name === svc }, s.name))) : null;
   const missing = d.keys.filter((k) => d.envs.some((e) => !k.present[e]));
+  const only = query.get('only') === '1', by = Object.fromEntries(meta.envs.map((e) => [e.slug, e]));
+  const url = (o) => `/o/${org}/p/${proj}/compare?svc=${enc(svc)}` + (o ? '&only=1' : '');
+  const cell = (k, e) => k.present[e] ? h('td', { class: 'yes' }, icon('check'), h('span', { class: 'sr' }, 'set'))
+    : h('td', null, by[e] && ((by[e].can_read && by[e].can_write) || by[e].can_propose) ? h('a', { class: 'add', href: `#/o/${org}/p/${proj}?env=${enc(e)}&svc=${enc(svc)}&add=${enc(k.key)}`, 'aria-label': `Add ${k.key} to ${by[e].name}` }, 'Add') : h('span', { class: 'no' }, 'missing'));
   const table = d.keys.length ? h('div', { class: 'scroll' }, h('table', { class: 'matrix' },
-    h('thead', null, h('tr', null, h('th', null, 'Variable'), d.envs.map((e) => h('th', null, e)))),
-    h('tbody', null, d.keys.map((k) => h('tr', null, h('td', null, k.key), d.envs.map((e) => h('td', { class: k.present[e] ? 'yes' : 'no' }, k.present[e] ? '✓' : '✗')))))))
-    : h('div', { class: 'card empty' }, 'No variables yet.');
+    h('thead', null, h('tr', null, h('th', null, 'Variable'), d.envs.map((e) => h('th', null, by[e] ? by[e].name : e)))),
+    h('tbody', null, (only ? missing : d.keys).map((k) => h('tr', null, h('td', null, k.key), d.envs.map((e) => cell(k, e)))))))
+    : h('div', { class: 'blank' }, h('h2', null, 'Nothing to compare yet'), h('p', null, 'Add variables to one environment and gaps in the others show up here.'));
   mount(layout(org, ...projectHead(org, proj, meta, 'compare'),
-    h('div', { class: 'row' }, h('p', { class: 'grow muted' }, missing.length ? `${missing.length} variable(s) are missing from at least one environment.` : 'All environments define the same keys. 🎉'), svcSel),
+    h('div', { class: 'row' }, h('p', { class: 'grow muted' }, !d.keys.length ? '' : missing.length ? `${plural(missing.length, 'variable')} missing somewhere. Values can differ, names shouldn’t.` : 'Every environment has the same names.'),
+      missing.length ? h('label', { class: 'check', style: 'margin:0' }, h('input', { type: 'checkbox', checked: only, onchange: (e) => go(url(e.target.checked)) }), 'Only missing') : null, svcSel),
+    h('div', { style: 'height:.8rem' }),
     table));
 }
 
@@ -400,16 +515,16 @@ async function pageSettings(org, proj, meta) {
 
   const repo = h('input', { value: meta.project.repo_url, placeholder: 'https://github.com/acme/shop' });
   const general = h('div', { class: 'card stack' }, h('h2', null, 'General'),
-    h('div', null, h('label', null, 'Repository URL (informational — envx never accesses your code)'), repo),
+    h('div', null, h('label', null, 'Repository URL (a label only, envx never opens your code)'), repo),
     h('button', { disabled: !isAdmin, onclick: async () => { try { await api('PATCH', base, { repo_url: repo.value }); toast('Saved'); } catch (e) { fail(e); } } }, 'Save'));
 
   // services
   const sn = h('input', { placeholder: 'api' }), sp = h('input', { placeholder: 'apps/api (path from repo root)' });
   const services = h('div', { class: 'card stack' }, h('h2', null, 'Services'),
     h('p', { class: 'muted small' }, 'For monorepos: one service per deployable folder. The CLI picks the right one from your current directory.'),
-    meta.services.length ? h('table', { class: 'list' }, meta.services.map((s) => h('tr', null, h('td', { class: 'mono' }, s.name), h('td', { class: 'muted mono' }, s.path || '—'),
+    meta.services.length ? h('table', { class: 'list' }, meta.services.map((s) => h('tr', null, h('td', { class: 'mono' }, s.name), h('td', { class: 'muted mono' }, s.path || ''),
       h('td', { style: 'text-align:right' }, isAdmin ? h('button', { class: 'sm danger', onclick: () => confirmBox('Delete service ' + s.name + '?', 'All of its variables in every environment are deleted.', 'Delete', async () => {
-        try { await api('DELETE', `${base}/services/${enc(s.name)}`); refresh(); } catch (e) { fail(e); } }) }, 'Delete') : null)))) : h('p', { class: 'muted' }, 'No services — this project uses shared variables only.'),
+        try { await api('DELETE', `${base}/services/${enc(s.name)}`); refresh(); } catch (e) { fail(e); } }) }, 'Delete') : null)))) : h('p', { class: 'muted' }, 'No services. This project uses shared variables only.'),
     rank(meta.role) >= rank('member') ? h('div', { class: 'row' }, h('div', { class: 'grow' }, sn), h('div', { class: 'grow' }, sp), h('button', { onclick: async () => {
       try { await api('POST', `${base}/services`, { name: sn.value, path: sp.value }); refresh(); } catch (e) { fail(e); } } }, 'Add')) : null);
 
@@ -417,7 +532,7 @@ async function pageSettings(org, proj, meta) {
   const en = h('input', { placeholder: 'qa' });
   const roleSel = (cur, onch) => h('select', { class: 'sm', disabled: !isAdmin, onchange: onch }, rolesList.slice(0, 3).map((r) => h('option', { value: r, selected: r === cur }, r)));
   const envs = h('div', { class: 'card stack' }, h('h2', null, 'Environments & access'),
-    h('p', { class: 'muted small' }, 'Minimum role required to read and to write each environment. Keep production to admins.'),
+    h('p', { class: 'muted small' }, 'The lowest role that can read and change each one. With approval on, a second person confirms every change, and members can propose changes even where they can’t write.'),
     h('div', { class: 'scroll' }, h('table', { class: 'list' }, h('tr', null, h('th', null, 'Environment'), h('th', null, 'Read'), h('th', null, 'Write'), h('th', { title: 'A second person must approve every change' }, 'Approval'), h('th')),
       meta.envs.map((e) => h('tr', null, h('td', null, e.name), h('td', null, roleSel(e.read_role, async (ev) => { try { await api('PATCH', `${base}/envs/${e.slug}`, { read_role: ev.target.value }); toast('Updated'); } catch (x) { fail(x); } })),
         h('td', null, roleSel(e.write_role, async (ev) => { try { await api('PATCH', `${base}/envs/${e.slug}`, { write_role: ev.target.value }); toast('Updated'); } catch (x) { fail(x); } })),
@@ -442,8 +557,8 @@ async function pageSettings(org, proj, meta) {
     tokens.append(tl, h('div', { class: 'row' }, h('div', { class: 'grow' }, tn), te, ts, h('button', { onclick: async () => {
       try {
         const r = await api('POST', `${base}/tokens`, { name: tn.value, env: te.value, service: ts.value });
-        modal('Token created', h('div', null, h('p', { class: 'muted' }, 'Copy it now — it won\'t be shown again.'), h('pre', { class: 'mono', style: 'word-break:break-all;white-space:pre-wrap' }, r.token),
-          h('p', { class: 'small muted' }, 'In CI: set ENVX_SERVER and ENVX_TOKEN, then run '), h('pre', null, 'envx run -e production -- npm run deploy')),
+        modal('Token created', h('div', null, h('p', { class: 'muted' }, 'Copy it now. It is not shown again.'), h('pre', { class: 'mono', style: 'word-break:break-all;white-space:pre-wrap' }, r.token),
+          h('p', { class: 'small muted' }, 'In CI: set ENVX_SERVER and ENVX_TOKEN, then run '), h('pre', null, 'envx run -e main -- npm run deploy')),
           (close) => [h('button', { class: 'primary', onclick: () => copy(r.token, 'Token copied') }, 'Copy'), h('button', { onclick: close }, 'Done')]);
         loadTokens();
       } catch (e) { fail(e); }
@@ -454,14 +569,20 @@ async function pageSettings(org, proj, meta) {
   // setup snippet
   const pfJson = JSON.stringify({ server: location.origin, org, project: proj, services: Object.fromEntries(meta.services.filter((s) => s.path).map((s) => [s.name, s.path])) }, null, 2);
   const setup = h('div', { class: 'card stack' }, h('h2', null, 'Use it in your repo'),
-    h('pre', null, `envx login\ncd your-repo\nenvx init --org ${org} --project ${proj}\nenvx run -- npm run dev`),
-    h('p', { class: 'muted small' }, 'This file is committed to git — it contains no secrets:'), h('pre', null, '.envx.json\n' + pfJson),
+    h('pre', null, `envx login --web --server ${location.origin}\ncd your-repo\nenvx init --org ${org} --project ${proj}\nenvx run -- npm run dev`),
+    h('p', { class: 'muted small' }, 'This file belongs in git. It contains no secrets:'), h('pre', null, '.envx.json\n' + pfJson),
     h('button', { class: 'sm', onclick: () => copy(pfJson, '.envx.json copied') }, 'Copy .envx.json'));
 
-  const danger = isAdmin ? h('div', { class: 'card' }, h('h2', null, 'Danger zone'), h('button', { class: 'danger', onclick: () => confirmBox('Delete ' + meta.project.name + '?', 'All services, environments and variables are permanently deleted.', 'Delete project', async () => {
+  const danger = isAdmin ? h('div', { class: 'card' }, h('h2', null, 'Delete project'), h('button', { class: 'danger', onclick: () => confirmBox('Delete ' + meta.project.name + '?', 'All services, environments and variables are permanently deleted.', 'Delete project', async () => {
     try { await api('DELETE', base); go('/o/' + org); } catch (e) { fail(e); } }) }, 'Delete this project')) : null;
 
-  mount(layout(org, ...projectHead(org, proj, meta, 'settings'), h('div', { class: 'stack' }, setup, services, envs, githubCard(base, meta, isAdmin), webhooksCard(base, isAdmin), tokens, general, danger)));
+  mount(layout(org, ...projectHead(org, proj, meta, 'settings'), settingsLayout([['Your repo', setup], ['Services', services], ['Access', envs], ['GitHub', githubCard(base, meta, isAdmin)], ['Notifications', webhooksCard(base, isAdmin)], ['Tokens', tokens], ['General', general], ['Delete', danger]])));
+}
+
+function settingsLayout(parts) {
+  parts = parts.filter(([, el]) => el);
+  return h('div', { class: 'split' }, h('nav', { 'aria-label': 'Settings' }, parts.map(([name, el]) => h('button', { class: 'ghost', onclick: () => el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }) }, name))),
+    h('div', { class: 'stack' }, parts.map(([, el]) => el)));
 }
 
 // ---------- change requests ----------
@@ -481,11 +602,11 @@ async function pageChanges(org, proj, meta) {
     } catch (e) { fail(e); }
   };
   mount(layout(org, ...projectHead(org, proj, meta, 'changes'),
-    h('p', { class: 'muted' }, 'Environments with approval turned on (Settings) collect changes here until a second person approves them.'),
+    h('p', { class: 'muted' }, 'When approval is on for an environment, changes wait here until a second person says yes.'),
     changes.length ? h('div', { class: 'card scroll' }, h('table', { class: 'list' }, changes.map((c) => h('tr', null,
       h('td', null, h('b', null, c.env), ' · ', c.service || 'shared', h('div', { class: 'small mono', style: 'word-break:break-word' }, c.summary), h('div', { class: 'muted small' }, c.created_by + ' · ' + ago(c.created_at))),
       h('td', { style: 'text-align:right' }, c.status === 'pending' ? h('button', { class: 'sm primary', onclick: () => review(c) }, c.can_review ? 'Review' : 'View')
-        : h('span', { class: 'pill gray' }, c.status, h('span', { class: 'small' }, c.reviewed_by ? ' by ' + c.reviewed_by : ''))))))) : h('div', { class: 'card empty' }, 'No change requests.')));
+        : h('span', { class: 'pill gray' }, c.status, h('span', { class: 'small' }, c.reviewed_by ? ' by ' + c.reviewed_by : ''))))))) : h('div', { class: 'blank' }, h('h2', null, 'Nothing is waiting'), h('p', null, 'You can turn on approval for an environment in Settings. Main is a good place to start.'))));
 }
 
 // ---------- webhooks ----------
@@ -517,7 +638,7 @@ function webhooksCard(base, isAdmin) {
 // ---------- GitHub Actions sync card ----------
 function githubCard(base, meta, isAdmin) {
   const box = h('div', { class: 'card stack' }, h('h2', null, 'GitHub Actions secrets'),
-    h('p', { class: 'muted small' }, 'Keep a repository\'s Actions secrets in sync with envx — private repos included. Only secrets envx created are ever updated or removed.'));
+    h('p', { class: 'muted small' }, 'Keeps a repository\'s Actions secrets up to date, private repos included. Only secrets envx created are ever updated or removed.'));
   if (!isAdmin) { box.append(h('p', { class: 'muted' }, 'Only admins can configure this.')); return box; }
   const body = h('div', { class: 'stack' });
   box.append(body);
@@ -542,7 +663,7 @@ function githubCard(base, meta, isAdmin) {
         h('div', { class: 'muted small' }, (t.auto ? 'auto-sync · ' : 'manual · ') + t.synced + ' synced · ' + (t.last_status || 'not synced yet') + (t.last_sync_at ? ' · ' + ago(t.last_sync_at) : ''))),
       h('td', { style: 'text-align:right;white-space:nowrap' },
         h('button', { class: 'sm', onclick: async (e) => { e.target.disabled = true; try { const r = await api('POST', base + '/github/sync', { target: t.id }); const x = r.results[0]; x.error ? toast(x.error, true) : toast(`Synced ${x.set} secrets`); } catch (x) { fail(x); } draw(); } }, 'Sync now'), ' ',
-        h('button', { class: 'sm danger', onclick: () => removeTarget(t) }, 'Remove')))))) : h('p', { class: 'muted' }, 'No sync targets yet — add one below.');
+        h('button', { class: 'sm danger', onclick: () => removeTarget(t) }, 'Remove')))))) : h('p', { class: 'muted' }, 'Nothing is synced yet. Add what to send below.');
 
     const env = h('select', null, meta.envs.map((e) => h('option', { value: e.slug }, e.name)));
     const svc = h('select', null, h('option', { value: '' }, 'Shared'), meta.services.map((s) => h('option', { value: s.name }, s.name)));
@@ -606,11 +727,11 @@ async function pageMembers(org) {
 
 async function pageAudit(org) {
   const d = await api('GET', `/orgs/${enc(org)}/audit?limit=200`);
-  mount(layout(org, h('div', { class: 'small muted' }, h('a', { href: '#/o/' + org }, 'Back'), ' / '), h('h1', null, 'Audit log'),
+  mount(layout(org, h('div', { class: 'small muted' }, h('a', { href: '#/o/' + org }, 'Back'), ' / '), h('h1', null, 'Activity'),
     h('p', { class: 'muted small' }, 'Who did what, and when. Secret values are never recorded.'),
     h('div', { class: 'card scroll' }, d.events.length ? h('table', { class: 'list' }, h('tr', null, h('th', null, 'When'), h('th', null, 'Who'), h('th', null, 'Action'), h('th', null, 'Detail')),
       d.events.map((e) => h('tr', null, h('td', { class: 'muted small', title: new Date(e.at * 1000).toLocaleString() }, ago(e.at)), h('td', { class: 'small' }, e.actor),
-        h('td', null, h('span', { class: 'pill' }, e.action)), h('td', { class: 'small mono', style: 'word-break:break-all' }, [e.project ? e.project + ' · ' : '', e.target, e.detail ? ' — ' + e.detail : ''].join(''))))) : h('p', { class: 'muted' }, 'Nothing yet.'))));
+        h('td', null, h('span', { class: 'pill' }, e.action)), h('td', { class: 'small mono', style: 'word-break:break-all' }, [e.project ? e.project + ' · ' : '', e.target, e.detail ? ' · ' + e.detail : ''].join(''))))) : h('p', { class: 'muted' }, 'Nothing yet.'))));
 }
 
 // ---------- approve a terminal login (envx login --web) ----------
@@ -626,7 +747,7 @@ async function pageCliApprove(query) {
     h('div', { class: 'row' },
       h('button', { class: 'primary', disabled: !code, onclick: async (e) => {
         e.target.disabled = true;
-        try { await api('POST', '/auth/cli/approve', { user_code: code }); done.replaceChildren(h('p', { class: 'yes' }, '✓ Approved — you can return to your terminal.')); }
+        try { await api('POST', '/auth/cli/approve', { user_code: code }); done.replaceChildren(h('p', { class: 'yes' }, 'Approved. You can go back to your terminal.')); }
         catch (x) { e.target.disabled = false; done.replaceChildren(h('p', { class: 'err' }, x.message)); }
       } }, 'Approve'),
       h('a', { class: 'btn', href: '#/' }, 'Cancel')))));
@@ -683,7 +804,7 @@ async function pageAccount() {
   mount(layout(null, h('h1', null, 'Account'), h('div', { class: 'stack', style: 'margin-top:.8rem' },
     h('div', { class: 'card' }, h('b', null, S.me.user.name), h('div', { class: 'muted' }, S.me.user.email)),
     h('div', { class: 'card stack' }, h('h2', null, 'Change password'), h('label', null, 'Current password (leave empty if you signed in with GitHub)'), cur, h('label', null, 'New password'), nw,
-      h('button', { onclick: async () => { try { await api('POST', '/me/password', { current: cur.value, new: nw.value }); toast('Password changed — other sessions signed out'); cur.value = nw.value = ''; } catch (e) { fail(e); } } }, 'Update password')),
+      h('button', { onclick: async () => { try { await api('POST', '/me/password', { current: cur.value, new: nw.value }); toast('Password changed. Other devices are signed out.'); cur.value = nw.value = ''; } catch (e) { fail(e); } } }, 'Update password')),
     twoFactorCard(), sessionsCard(),
     h('div', { class: 'card stack' }, h('h2', null, 'CLI'), h('pre', null, `envx login --web --server ${location.origin}`), h('p', { class: 'muted small' }, 'Install the envx binary, run this, and approve in your browser.')),
     h('button', { class: 'danger', onclick: async () => { await api('POST', '/auth/logout'); S.me = null; go('/login'); } }, 'Sign out'))));
@@ -733,5 +854,9 @@ async function route() {
 }
 
 window.addEventListener('hashchange', route);
+window.addEventListener('keydown', (e) => { // "/" jumps to the search box
+  const f = document.getElementById('find');
+  if (e.key === '/' && f && !e.target.matches('input,textarea,select') && !document.querySelector('.overlay')) { e.preventDefault(); f.focus(); }
+});
 route();
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});

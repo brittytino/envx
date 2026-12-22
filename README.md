@@ -1,8 +1,10 @@
 # envx
 
+![Three Renaissance scholars crowded around a glowing laptop, with the words One .env for everyone](site/og.jpg)
+
 [Website](https://brittytino.github.io/envx/) · [Deploy on AWS](docs/DEPLOY-AWS.md) · [GitHub integration](docs/GITHUB.md)
 
-**Share environment variables with your whole team — and CI — from one place. Free, open source, one tiny binary.**
+**One .env for everyone: your team, your servers and your builds. Free, open source, one small program you host yourself.**
 
 No more pasting `.env` files into chat. A new teammate runs three commands and has the exact same environment as everyone else.
 
@@ -15,12 +17,13 @@ envx run -- npm run dev        # variables are injected; nothing is written to d
 ## Why envx
 
 - **One static binary (~12 MB)** — server, CLI and web UI together. Embedded SQLite, no database to run.
+- **dev → stage → main.** Every project starts with the three environments your branches already follow. `envx promote dev stage` moves new variables forward, and `main` is for admins only.
 - **Personal or team.** Every account gets a personal workspace for hobby projects; create organizations for teams, with roles and invites.
 - **Monorepo-native.** One repo → many services. Shared variables apply everywhere; each service overrides what it needs. `cd apps/api && envx run -- …` picks the right service automatically.
 - **Private repos just work.** Secrets never live in git. The only file you commit is `.envx.json` (server, org, project, service paths — no secrets). envx never reads your code.
-- **Safe by default.** AES-256-GCM encryption, per-environment access (developers can't read production), version history with rollback, audit log, scoped read-only tokens for CI.
+- **Safe by default.** AES-256-GCM encryption, per-environment access (developers can't read main), version history with rollback, audit log, scoped read-only tokens for CI.
 - **GitHub-native.** Sign in with GitHub, `envx login --web` from any terminal, and sync variables into **GitHub Actions secrets** (repos or environments, private repos included) — see [docs/GITHUB.md](docs/GITHUB.md).
-- **Safe changes.** Require a second person's approval for production, get Slack/Discord/webhook notifications, and roll back any variable.
+- **Safe changes.** Turn on approval for main: any member can propose a change, and an admin says yes. Get Slack/Discord/webhook notifications, and roll back any variable.
 - **`${REFERENCES}`** between variables: `DATABASE_URL=postgres://${DB_USER}@${DB_HOST}/app`. Write `$${X}` for a literal `${X}`.
 - **Leak scanner.** `envx scan --history` finds your *real* secret values in the repo and its git history.
 - **Accounts done properly.** Two-factor sign-in with recovery codes, device list, password reset by e-mail.
@@ -29,33 +32,36 @@ envx run -- npm run dev        # variables are injected; nothing is written to d
 
 ## Quick start (server)
 
-**Docker**
+**AWS, from your browser.** Open [CloudShell](https://console.aws.amazon.com/cloudshell/home) in the AWS console and paste:
 ```bash
-docker compose up -d            # http://localhost:8080
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/aws.sh | sh
 ```
-or
+It asks for a domain, shows the cost, creates one separate stack and prints your private setup link. Details: [docs/DEPLOY-AWS.md](docs/DEPLOY-AWS.md).
+
+**Any server with Docker.** HTTPS included:
 ```bash
-docker run -d -p 8080:8080 -v envx-data:/data ghcr.io/brittytino/envx:latest
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/server.sh | sh -s -- env.example.com
 ```
+Leave the domain out to try it on your own computer at `http://localhost:8080`. For both, run the same command again to update.
+
+**Docker Compose:** `docker compose up -d`
 
 **Binary**
 ```bash
 ./envx server                   # data in ./data  (ENVX_DATA_DIR)
 ```
 
-**AWS** — one isolated CloudFormation stack: see [docs/DEPLOY-AWS.md](docs/DEPLOY-AWS.md).
-
-Open the URL and create the first account. It becomes the administrator; everyone else joins by invite.
+The first account becomes the administrator. Everyone else joins by invite.
 
 ## Quick start (your repo)
 
 Install the command (macOS, Linux):
 ```bash
-curl -fsSL https://brittytino.github.io/envx/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/brittytino/envx/main/site/install.sh | sh
 ```
 Windows, in PowerShell:
 ```powershell
-irm https://brittytino.github.io/envx/install.ps1 | iex
+irm https://raw.githubusercontent.com/brittytino/envx/main/site/install.ps1 | iex
 ```
 Both check the download's checksum. Or take a file from [Releases](https://github.com/brittytino/envx/releases).
 
@@ -75,16 +81,18 @@ envx run -- npm run dev
 | `envx push [file] [--replace]` | Upload a `.env` (unchanged keys don't create new versions) |
 | `envx set KEY=VAL …` / `envx set KEY` | Set variables (the second form prompts, keeping values out of shell history) |
 | `envx unset KEY …` · `envx get KEY` · `envx ls [--reveal]` | Delete / read / list |
-| `envx diff development production` | Which keys are missing or different between environments |
+| `envx promote dev stage [KEY…]` | Move variables forward. Without keys it adds only what is missing; `--changed` includes different values |
+| `envx run -e auto -- …` | Pick the environment by git branch: `main` → main, `stage` → stage, anything else → dev |
+| `envx diff dev main` | Which keys are missing or different between environments |
 | `envx services add api apps/api` | Register a monorepo service |
-| `envx token create --name ci -e production -s api` | Read-only token for CI / servers |
+| `envx token create --name ci -e main -s api` | Read-only token for CI / servers |
 | `envx invite teammate@co.com --role member` | Invite link for an organization |
 | `envx scan [--history]` | Find real secret values committed to this repo (exit code 1 if any) |
 | `envx changes [show \| approve \| reject <id>]` | Review changes to environments that need approval |
 | `envx login --web` | Sign in through the browser (works with GitHub accounts) |
 | `envx github connect \| add \| sync \| status` | Sync variables to GitHub Actions secrets |
 
-Defaults: environment `development` (override with `-e`, `ENVX_ENV` or `"environment"` in `.envx.json`). Production writes ask for confirmation in a terminal.
+Defaults: environment `dev` (override with `-e`, `ENVX_ENV` or `"environment"` in `.envx.json`). Production writes ask for confirmation in a terminal.
 
 ### Monorepo layout
 
@@ -110,14 +118,14 @@ my-repo/
 ```bash
 envx login --web                         # approve in the browser (GitHub or password) — no password typed in the terminal
 envx github connect acme/shop            # fine-grained token with "Secrets: read & write" on that one repo
-envx github add -e production -s api --prefix API_    # api's production variables → repo secrets API_*
+envx github add -e main -s api --prefix API_    # api's main variables → repo secrets API_*
 envx github sync                         # or leave auto-sync on: every change is pushed within seconds
 ```
 envx only ever updates or deletes secrets it created itself. Full guide: [docs/GITHUB.md](docs/GITHUB.md).
 
 ### CI (GitHub Actions example)
 
-Create a token: `envx token create --name github-actions -e production` and save it as the repository secret `ENVX_TOKEN`.
+Create a token: `envx token create --name github-actions -e main` and save it as the repository secret `ENVX_TOKEN`.
 
 ```yaml
 - uses: actions/checkout@v5
@@ -125,7 +133,7 @@ Create a token: `envx token create --name github-actions -e production` and save
   with:
     server: https://env.example.com
     token: ${{ secrets.ENVX_TOKEN }}
-    env: production
+    env: auto                       # main branch → main, stage branch → stage, anything else → dev
     service: api
 - run: ./deploy.sh
 ```
@@ -142,7 +150,7 @@ Works for private repositories — the token is the only credential, and it can 
 | **admin** | + manage environments, tokens, members, see the audit log |
 | **owner** | + manage owners |
 
-Each environment has a minimum *read* role and *write* role. Defaults: `development` readable by everyone / writable by members, `staging` members, `production` **admins only**. Tokens are read-only and scoped.
+Each environment has a minimum *read* role and *write* role. Defaults: `dev` readable by everyone / writable by members, `stage` members, `main` **admins only**. Tokens are read-only and scoped.
 
 ## Security
 

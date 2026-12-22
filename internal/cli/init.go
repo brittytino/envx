@@ -163,11 +163,11 @@ func classify(name string) (env string, ok bool) {
 	n := strings.TrimSuffix(strings.TrimPrefix(name, ".env"), ".local")
 	switch n {
 	case "", ".development", ".dev":
-		return "development", true
+		return "dev", true
 	case ".staging", ".stage":
-		return "staging", true
-	case ".production", ".prod":
-		return "production", true
+		return "stage", true
+	case ".production", ".prod", ".main":
+		return "main", true
 	}
 	return "", false
 }

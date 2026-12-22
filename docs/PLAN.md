@@ -25,7 +25,7 @@ Dynamic secrets, PKI, SSH certs, secret rotation engines, Kubernetes operator, S
 ```
 Organization  (or your auto-created Personal workspace)
  └── Project               e.g. "shop"        ← usually one git repo
-      ├── Environments     development · staging · production (customizable)
+      ├── Environments     dev → stage → main (customizable)
       ├── Services         api (apps/api) · web (apps/web) · worker (services/worker)   ← monorepo
       └── Variables        scoped to (environment × service), or (environment × shared)
 ```
@@ -33,7 +33,7 @@ Organization  (or your auto-created Personal workspace)
 **Resolution rule:** `service value = shared value, overridden by service value`. Define `DATABASE_URL` once as shared; override `PORT` per service.
 
 **Roles (org level):** owner > admin > member > viewer.
-**Per-environment access:** each environment has `read` and `write` minimum roles. Default: *development* readable by viewers/writable by members; *staging* members; *production* admins only. Developers get what they need and no more.
+**Per-environment access:** each environment has `read` and `write` minimum roles. Default: *dev* readable by viewers/writable by members; *stage* members; *main* admins only. Developers get what they need and no more.
 
 **Machine access:** service tokens, read-only, scoped to a project and optionally one environment and/or one service. This is what CI and servers use.
 
@@ -47,7 +47,7 @@ envx run -- npm run dev          # injects variables, nothing written to disk
 envx pull                        # writes .env for the service you're standing in
 envx pull --all                  # monorepo: writes .env into every service folder
 envx push .env                   # upload (unchanged keys don't create new versions)
-envx diff development production # who is missing what
+envx diff dev main # who is missing what
 ```
 
 `.envx.json` (committed, contains **no secrets**):
@@ -57,7 +57,7 @@ envx diff development production # who is missing what
   "server": "https://env.example.com",
   "org": "acme",
   "project": "shop",
-  "environment": "development",
+  "environment": "dev",
   "services": { "api": "apps/api", "web": "apps/web", "worker": "services/worker" }
 }
 ```

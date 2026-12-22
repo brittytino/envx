@@ -20,8 +20,7 @@ jobs:
       - uses: actions/checkout@v5
       - name: Offer npm on the page once the package exists
         run: |
-          if npm view @brittytino/envx version; then sed -i 's#/\*npm-off ##; s# npm-off\*/##' site/site.js; fi
-          node --check site/site.js
+          if npm view @brittytino/envx version; then sed -i 's#/\*npm-off ##; s# npm-off\*/##' site/index.html; fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4
         with: { path: site }

@@ -36,6 +36,8 @@ Everyday
   set KEY=VALUE ...     set variables              unset KEY ...   delete variables
   get KEY               print one variable         ls              list keys (--reveal for values)
   diff <envA> <envB>    show keys missing / different between environments
+  promote <from> <to>   move variables along dev -> stage -> main (adds what is missing;
+                        name keys to choose, or --changed to include different values)
   services              list / add (services add <name> <path>) monorepo services
 
 Safety
@@ -49,7 +51,8 @@ Admin
   whoami | logout | projects | keygen | server
   admin reset-password|backup|test-email   (run on the server itself)
 
-Common flags: -e/--env <environment>   -s/--service <service>
+Common flags: -e/--env dev|stage|main   -s/--service <service>
+              -e auto picks by git branch: main -> main, stage -> stage, anything else -> dev
 Environment:  ENVX_SERVER, ENVX_TOKEN, ENVX_ENV, ENVX_SERVICE
 `
 
@@ -104,6 +107,8 @@ func Run(args []string) (code int) {
 		cmdToken(rest)
 	case "github", "gh":
 		cmdGitHub(rest)
+	case "promote":
+		cmdPromote(rest)
 	case "changes":
 		cmdChanges(rest)
 	case "scan":
@@ -208,7 +213,10 @@ func (c *common) project() *project {
 		fail("not logged in to %s — run `envx login` (or set ENVX_TOKEN)", srv)
 	}
 	p := &project{cl: newClient(srv, tok), pf: pf, root: root}
-	p.env = firstNonEmpty(c.env, os.Getenv("ENVX_ENV"), pf.Environment, "development")
+	p.env = firstNonEmpty(c.env, os.Getenv("ENVX_ENV"), pf.Environment, "dev")
+	if p.env == "auto" {
+		p.env = envForBranch()
+	}
 	switch {
 	case c.svc != "":
 		p.svc = c.svc
@@ -521,7 +529,7 @@ func cmdPush(args []string) {
 }
 
 func guardProd(p *project, yes bool, msg string) {
-	if p.env == "production" && !yes && isTTY() && !confirm(msg) {
+	if (p.env == "main" || p.env == "production" || p.env == "prod") && !yes && isTTY() && !confirm(msg) {
 		fail("aborted")
 	}
 }
@@ -749,7 +757,7 @@ func cmdServices(args []string) {
 
 func cmdToken(args []string) {
 	if len(args) == 0 || args[0] != "create" {
-		fail("usage: envx token create --name ci [-e production] [-s api] [--expires-days 90]")
+		fail("usage: envx token create --name ci [-e main] [-s api] [--expires-days 90]")
 	}
 	c := newCommon("token")
 	var name string

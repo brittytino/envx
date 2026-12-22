@@ -106,7 +106,7 @@ func cmdGitHub(args []string) {
 		if out.Private {
 			vis = "private"
 		}
-		fmt.Printf("Connected to %s (%s repository).\nNext: envx github add -e production [-s api] [--environment production]\n", out.Repo, vis)
+		fmt.Printf("Connected to %s (%s repository).\nNext: envx github add -e main [-s api] [--environment production]\n", out.Repo, vis)
 
 	case "add":
 		var ghEnv, prefix string

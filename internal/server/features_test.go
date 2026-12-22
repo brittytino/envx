@@ -26,7 +26,7 @@ func TestEnvAccessChangeIsSaved(t *testing.T) {
 	c.expect(200, a, "PATCH", b+"/envs/development", map[string]any{"read_role": "admin", "write_role": "owner"})
 	for _, e := range c.expect(200, a, "GET", b, nil)["envs"].([]any) {
 		m := e.(map[string]any)
-		if m["slug"] == "development" && (m["read_role"] != "admin" || m["write_role"] != "owner") {
+		if m["slug"] == "dev" && (m["read_role"] != "admin" || m["write_role"] != "owner") {
 			t.Fatalf("access change silently ignored: %v", m)
 		}
 	}
@@ -228,4 +228,66 @@ func TestPasswordResetByEmail(t *testing.T) {
 	c.expect(400, "", "POST", "/api/auth/reset", map[string]any{"token": tok, "password": "a-brand-new-password2"})
 	c.expect(401, a, "GET", "/api/me", nil) // signed out everywhere
 	c.expect(200, "", "POST", "/api/auth/login", map[string]any{"email": "a@x.io", "password": "a-brand-new-password", "client": "cli"})
+}
+
+func TestStandardEnvironmentsAndAliases(t *testing.T) {
+	c := newTest(t)
+	a := c.signup("a@x.io", "")
+	b := project(t, c, a)
+	got := []string{}
+	for _, e := range c.expect(200, a, "GET", b, nil)["envs"].([]any) {
+		got = append(got, e.(map[string]any)["slug"].(string))
+	}
+	if strings.Join(got, " ") != "dev stage main" {
+		t.Fatal(got)
+	}
+	// names used before v0.2 still find the same environment
+	c.expect(200, a, "PUT", b+"/secrets", map[string]any{"env": "production", "set": map[string]string{"K": "v"}})
+	if c.expect(200, a, "GET", b+"/secrets/export?env=main&format=json", nil)["K"] != "v" {
+		t.Fatal("alias points somewhere else")
+	}
+	c.expect(404, a, "GET", b+"/secrets?env=nope", nil)
+}
+
+func TestMembersCanProposeWhereTheyCannotWrite(t *testing.T) {
+	c := newTest(t)
+	a := c.signup("a@x.io", "")
+	c.expect(201, a, "POST", "/api/orgs", map[string]any{"name": "Team"})
+	c.expect(201, a, "POST", "/api/orgs/team/projects", map[string]any{"name": "p"})
+	b := "/api/orgs/team/projects/p"
+	join := func(email, role string) string {
+		link := c.expect(201, a, "POST", "/api/orgs/team/invites", map[string]any{"email": email, "role": role})["link"].(string)
+		return c.signup(email, link[strings.LastIndex(link, "/")+1:])
+	}
+	dev, viewer := join("dev@x.io", "member"), join("v@x.io", "viewer")
+	c.expect(200, a, "PUT", b+"/secrets", map[string]any{"env": "main", "set": map[string]string{"OLD": "admins-only"}})
+	put := map[string]any{"env": "main", "set": map[string]string{"NEW": "from-dev"}}
+
+	c.expect(403, dev, "PUT", b+"/secrets", put) // approval off: main stays closed
+	c.expect(200, a, "PATCH", b+"/envs/main", map[string]any{"approval": true})
+	c.expect(403, viewer, "PUT", b+"/secrets", put)
+	id := c.expect(202, dev, "PUT", b+"/secrets", put)["id"].(string)
+
+	// proposing opens nothing else
+	c.expect(403, dev, "GET", b+"/secrets?env=main", nil)
+	c.expect(403, dev, "GET", b+"/secrets/export?env=main&format=json", nil)
+	c.expect(403, dev, "POST", b+"/secrets/rollback", map[string]any{"env": "main", "key": "OLD", "version": 1})
+	c.expect(403, dev, "PUT", b+"/secrets", map[string]any{"env": "main", "replace": true, "set": map[string]string{"X": "1"}})
+	// the author sees their own request, cannot approve it, and nobody else without access can
+	if s := c.expect(200, dev, "GET", b+"/changes/"+id, nil)["set"].(map[string]any); s["NEW"] != "from-dev" {
+		t.Fatal(s)
+	}
+	c.expect(403, dev, "POST", b+"/changes/"+id+"/approve", nil)
+	c.expect(403, viewer, "GET", b+"/changes/"+id, nil)
+	if l := c.expect(200, viewer, "GET", b+"/changes", nil)["changes"].([]any); len(l) != 0 {
+		t.Fatal("viewer sees a change to main", l)
+	}
+	other := c.expect(202, a, "PUT", b+"/secrets", map[string]any{"env": "main", "set": map[string]string{"S": "secret"}})["id"].(string)
+	c.expect(403, dev, "GET", b+"/changes/"+other, nil)
+	c.expect(403, dev, "POST", b+"/changes/"+other+"/approve", nil)
+
+	c.expect(200, a, "POST", b+"/changes/"+id+"/approve", nil)
+	if m := c.expect(200, a, "GET", b+"/secrets/export?env=main&format=json", nil); m["NEW"] != "from-dev" || m["OLD"] != "admins-only" {
+		t.Fatal(m)
+	}
 }

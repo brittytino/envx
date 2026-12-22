@@ -91,9 +91,9 @@ func (a *App) handleProjectCreate(w http.ResponseWriter, r *http.Request, p *Pri
 		return err
 	}
 	defaults := []struct{ slug, name, read, write string }{
-		{"development", "Development", "viewer", "member"},
-		{"staging", "Staging", "member", "member"},
-		{"production", "Production", "admin", "admin"},
+		{"dev", "Dev", "viewer", "member"},
+		{"stage", "Stage", "member", "member"},
+		{"main", "Main", "admin", "admin"},
 	}
 	for i, e := range defaults {
 		if _, err := tx.Exec(`INSERT INTO environments(id,project_id,slug,name,read_role,write_role,position) VALUES(?,?,?,?,?,?,?)`,
@@ -136,7 +136,8 @@ func (a *App) handleProjectGet(w http.ResponseWriter, r *http.Request, p *Princi
 		var approval bool
 		rows.Scan(&s, &n, &rr, &wr, &approval)
 		envs = append(envs, map[string]any{"slug": s, "name": n, "read_role": rr, "write_role": wr, "approval": approval,
-			"can_read": rank[acc.Role] >= rank[rr], "can_write": rank[acc.Role] >= rank[wr]})
+			"can_read": rank[acc.Role] >= rank[rr], "can_write": rank[acc.Role] >= rank[wr],
+			"can_propose": acc.canPropose(&Env{Approval: approval})})
 	}
 	rows.Close()
 	svcs := []map[string]any{}
