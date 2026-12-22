@@ -7,3 +7,4 @@ master.key
 .env
 .env.*
 !.envx.json
+*.bundle
