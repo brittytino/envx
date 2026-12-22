@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"net/mail"
 	"strconv"
 	"strings"
 	"time"
@@ -92,7 +93,7 @@ func (a *App) handleInviteCreate(w http.ResponseWriter, r *http.Request, p *Prin
 	if in.Role == "" {
 		in.Role = "member"
 	}
-	if !validRole(in.Role) || !strings.Contains(in.Email, "@") {
+	if _, err := mail.ParseAddress(in.Email); err != nil || !validRole(in.Role) || strings.ContainsAny(in.Email, "<>\r\n") {
 		return errf(400, "valid email and role required")
 	}
 	if in.Role == "owner" && role != "owner" {
@@ -106,11 +107,12 @@ func (a *App) handleInviteCreate(w http.ResponseWriter, r *http.Request, p *Prin
 		return err
 	}
 	a.audit(p, org.ID, "", "member.invite", in.Email, in.Role)
+	emailed := a.mailInvite(in.Email, org.Name, p.User.Name, tok)
 	base := a.cfg.PublicURL
 	if base == "" {
 		base = "http://" + r.Host
 	}
-	writeJSON(w, 201, map[string]string{"link": base + "/#/join/" + tok, "email": in.Email, "role": in.Role})
+	writeJSON(w, 201, map[string]any{"link": base + "/#/join/" + tok, "email": in.Email, "role": in.Role, "emailed": emailed})
 	return nil
 }
 

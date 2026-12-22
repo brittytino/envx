@@ -1,0 +1,39 @@
+name: Setup envx
+description: Install the envx CLI and optionally export variables to the job (values are masked in logs).
+inputs:
+  version: { description: "Release tag such as v0.1.0, or latest", default: latest }
+  server: { description: "URL of your envx server", default: "" }
+  token: { description: "Read-only envx token (store it as a repository secret)", default: "" }
+  env: { description: "Environment to export, e.g. production. Empty = only install the CLI", default: "" }
+  service: { description: "Service (monorepo)", default: "" }
+  working-directory: { description: "Folder at or below the one holding .envx.json", default: "." }
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env: { VERSION: "${{ inputs.version }}" }
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) f=envx-linux-amd64;; Linux-ARM64) f=envx-linux-arm64;;
+          macOS-X64) f=envx-darwin-amd64;; macOS-ARM64) f=envx-darwin-arm64;;
+          Windows-*) f=envx-windows-amd64.exe;; *) echo "unsupported runner"; exit 1;;
+        esac
+        base=https://github.com/brittytino/envx/releases
+        if [ "$VERSION" = latest ]; then base="$base/latest/download"; else base="$base/download/$VERSION"; fi
+        dir="$RUNNER_TEMP/envx-bin"; mkdir -p "$dir"; cd "$dir"
+        curl -fsSL --retry 3 -O "$base/$f" -O "$base/SHA256SUMS"
+        want=$(grep " $f\$" SHA256SUMS | cut -d' ' -f1)
+        got=$( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | cut -d' ' -f1)
+        [ -n "$want" ] && [ "$want" = "$got" ] || { echo "checksum mismatch"; exit 1; }
+        out=envx; [ "$RUNNER_OS" = Windows ] && out=envx.exe
+        mv "$f" "$out"; chmod +x "$out"; echo "$dir" >> "$GITHUB_PATH"
+    - if: inputs.env != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        ENVX_SERVER: ${{ inputs.server }}
+        ENVX_TOKEN: ${{ inputs.token }}
+        ENVX_ENV: ${{ inputs.env }}
+        ENVX_SERVICE: ${{ inputs.service }}
+      run: envx pull --format github --stdout >> "$GITHUB_ENV"

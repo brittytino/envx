@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -138,6 +137,9 @@ func (a *App) githubUser(prof *github.Profile, inviteToken string) (string, erro
 	var invID, invOrg, invRole string
 	first := a.userCount() == 0
 	email := prof.Emails[0]
+	if first && !a.setupCodeOK(inviteToken) {
+		return "", errf(403, "enter the setup code for this server first")
+	}
 	if !first {
 		if inviteToken != "" {
 			var invEmail string
@@ -308,5 +310,3 @@ func (a *App) handleCLIApprove(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	return errf(404, "code not found or expired — check the code in your terminal")
 }
-
-var _ = fmt.Sprintf

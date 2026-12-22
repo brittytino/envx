@@ -101,7 +101,7 @@ deploy/aws/                CloudFormation (isolated stack) + docs
 
 ## 6. AWS deployment (isolated by construction)
 
-`deploy/aws/envx.yaml` is one CloudFormation stack that creates **only its own resources**: a dedicated VPC + public subnet, a security group (80/443 only), one small ARM EC2 instance (t4g.nano/micro), a separate encrypted EBS data volume (`DeletionPolicy: Snapshot`), an Elastic IP, a Secrets Manager secret (master key), and a least-privilege instance role that can read only that secret. Everything is tagged. No shared VPC, no existing IAM roles, no existing buckets. `delete-stack` removes it all.
+`deploy/aws/envx.yaml` is one CloudFormation stack that creates **only its own resources**: a dedicated VPC + public subnet, a security group (80/443 only), one small ARM EC2 instance (t4g.nano/micro), a separate encrypted EBS data volume (`DeletionPolicy: Snapshot`), an Elastic IP, a Secrets Manager secret (master key), and a least-privilege instance role that can read only this stack's own settings. Everything is tagged. No shared VPC, no existing IAM roles, no existing buckets. `delete-stack` removes it all.
 
 Cost: roughly the price of a t4g.micro plus 8 GB EBS (single-digit USD per month), no load balancer, no NAT gateway, no RDS.
 
@@ -113,16 +113,17 @@ Server, SQLite, encryption, auth, orgs/roles/invites, projects/services/environm
 **Phase 2 — GitHub & CI**
 - ✅ GitHub OAuth login (optional), `envx login --web` browser approval
 - ✅ Sync variables → GitHub Actions secrets (repo or environment, prefix, auto-sync) via sealed box; private repos work through a fine-grained token
-- Official GitHub Action (`setup-envx`): install CLI, export variables to the job
+- ✅ GitHub Action (`uses: brittytino/envx`): installs the CLI, exports masked variables to the job
 - GitHub App instead of a personal token (no per-user token to rotate)
-- Email (SMTP) for invites
+- ✅ Email (SMTP) for invites and password reset
 
 **Phase 3 — Quality of life**
-- `${VAR}` references between variables
-- Change approvals for protected environments
-- Secret scanning (`envx scan` to detect leaked values in the repo / git history)
-- Webhooks (Slack/Telegram/Discord) on change
-- Passkeys (WebAuthn), TOTP 2FA
+- ✅ `${VAR}` references between variables
+- ✅ Change approvals for protected environments
+- ✅ Secret scanning (`envx scan` to detect leaked values in the repo / git history)
+- ✅ Webhooks (Slack, Discord, signed generic) on change
+- ✅ TOTP 2FA with recovery codes, device list
+- Passkeys (WebAuthn)
 - Backups to S3 (Litestream-style) as an option in the AWS stack
 
 **Phase 4 — Reach**

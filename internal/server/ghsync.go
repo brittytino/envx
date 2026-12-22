@@ -205,7 +205,9 @@ func (a *App) runSync(t *target) (res *syncResult) {
 		res.Error = err.Error()
 		return
 	}
+	vals := expandRefs(itemMap(items))
 	for _, it := range items {
+		it.Value = vals[it.Key]
 		name := t.Prefix + it.Key
 		if !github.ValidSecretName(name) || len(it.Value) > 48*1024 {
 			res.Skipped = append(res.Skipped, it.Key)

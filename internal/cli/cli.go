@@ -38,11 +38,16 @@ Everyday
   diff <envA> <envB>    show keys missing / different between environments
   services              list / add (services add <name> <path>) monorepo services
 
+Safety
+  scan [--history]      find real secret values leaked into this git repo (exit code 1 if any)
+  changes               list change requests; changes show|approve|reject <id>
+
 Admin
   token create          create a read-only token for CI / servers
   github connect|add|sync|status   sync variables to GitHub Actions secrets
   invite <email>        create an invite link for an organization
   whoami | logout | projects | keygen | server
+  admin reset-password|backup|test-email   (run on the server itself)
 
 Common flags: -e/--env <environment>   -s/--service <service>
 Environment:  ENVX_SERVER, ENVX_TOKEN, ENVX_ENV, ENVX_SERVICE
@@ -99,6 +104,10 @@ func Run(args []string) (code int) {
 		cmdToken(rest)
 	case "github", "gh":
 		cmdGitHub(rest)
+	case "changes":
+		cmdChanges(rest)
+	case "scan":
+		return cmdScan(rest)
 	case "invite":
 		cmdInvite(rest)
 	default:
@@ -242,9 +251,14 @@ func (p *project) export(env, svc string) map[string]string {
 type changeResult struct {
 	Created, Updated, Deleted []string
 	Unchanged, Skipped        int
+	Pending                   bool
+	ID                        string
 }
 
 func (r changeResult) String() string {
+	if r.Pending {
+		return "Sent for approval — a teammate must run `envx changes approve " + r.ID + "` (or use the web UI)"
+	}
 	return fmt.Sprintf("%d added, %d updated, %d deleted, %d unchanged", len(r.Created), len(r.Updated), len(r.Deleted), r.Unchanged)
 }
 
@@ -330,7 +344,13 @@ func cmdLogin(args []string) {
 			Token string
 			User  struct{ Email string }
 		}
-		check(newClient(srv, "").do("POST", "/api/auth/login", map[string]string{"email": email, "password": password, "client": "cli", "device": host}, &out))
+		body := map[string]string{"email": email, "password": password, "client": "cli", "device": host}
+		err := newClient(srv, "").do("POST", "/api/auth/login", body, &out)
+		if ae, ok := err.(*apiError); ok && ae.OTP {
+			body["otp"] = prompt("Two-factor code: ")
+			err = newClient(srv, "").do("POST", "/api/auth/login", body, &out)
+		}
+		check(err)
 		token = out.Token
 	}
 	uc.Server = srv
@@ -425,6 +445,8 @@ func cmdPull(args []string) {
 			return jsonString(m)
 		case "shell":
 			return dotenv.FormatShell(m)
+		case "github":
+			return githubEnv(m)
 		}
 		return dotenv.Format(m)
 	}

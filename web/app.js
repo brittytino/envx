@@ -37,7 +37,7 @@ async function api(method, path, body) {
     if (path !== '/me') go('/login'); // the /me probe fails quietly; callers decide where to go
     throw new Error('Please sign in');
   }
-  if (!r.ok) throw new Error((data && data.error) || r.statusText);
+  if (!r.ok) { const e = new Error((data && data.error) || r.statusText); e.otp = !!(data && data.otp_required); throw e; }
   return data;
 }
 
@@ -130,23 +130,42 @@ function authCard(title, sub, fields, submitLabel, onSubmit, footer, extra) {
 function githubButton(invite) {
   if (!S.cfg.github) return null;
   return h('div', { class: 'stack', style: 'margin:.9rem 0' },
-    h('a', { class: 'btn', style: 'width:100%', href: '/api/auth/github/start' + (invite ? '?invite=' + enc(invite) : '') }, 'Continue with GitHub'),
+    h('button', { type: 'button', style: 'width:100%', onclick: () => { const i = typeof invite === 'function' ? invite() : invite; location.href = '/api/auth/github/start' + (i ? '?invite=' + enc(i) : ''); } }, 'Continue with GitHub'),
     h('div', { class: 'muted small', style: 'text-align:center' }, 'or use your email'));
 }
 
 async function pageLogin(query) {
   const email = h('input', { type: 'email', autocomplete: 'username', required: true });
   const pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
-  const wrapFields = h('div', null, h('label', null, 'Email'), email, h('label', null, 'Password'), pass);
+  const otp = h('input', { class: 'mono', autocomplete: 'one-time-code', placeholder: '123456 or a recovery code' });
+  const otpBox = h('div', { hidden: true }, h('label', null, 'Two-factor code'), otp);
+  const wrapFields = h('div', null, h('label', null, 'Email'), email, h('label', null, 'Password'), pass, otpBox);
   const flash = query && query.get('error') ? h('div', { class: 'err', style: 'margin:.5rem 0' }, query.get('error')) : null;
   mount(authCard('Sign in', 'Welcome back.', wrapFields, 'Sign in', async () => {
-    await api('POST', '/auth/login', { email: email.value, password: pass.value });
+    try { await api('POST', '/auth/login', { email: email.value, password: pass.value, otp: otp.value }); }
+    catch (e) { if (e.otp) { otpBox.hidden = false; otp.focus(); } throw e; }
     await loadMe(); go(sessionStorage.getItem('envx.next') || '/');
     sessionStorage.removeItem('envx.next');
-  }, S.cfg.signup === 'open' ? h('span', null, 'No account? ', h('a', { href: '#/signup' }, 'Create one')) : 'Accounts are created by invitation.', h('div', null, flash, githubButton(null))));
+  }, h('span', null, S.cfg.email ? h('a', { href: '#/forgot' }, 'Forgot password?') : null, S.cfg.email ? ' · ' : null, S.cfg.signup === 'open' ? h('span', null, 'No account? ', h('a', { href: '#/signup' }, 'Create one')) : 'Accounts are created by invitation.'), h('div', null, flash, githubButton(null))));
 }
 
-async function pageSignup(inviteToken) {
+function pageForgot() {
+  const email = h('input', { type: 'email', autocomplete: 'username', required: true });
+  mount(authCard('Reset password', 'We will e-mail you a link.', h('div', null, h('label', null, 'Email'), email), 'Send link', async () => {
+    await api('POST', '/auth/forgot', { email: email.value });
+    mount(h('div', { class: 'narrow card' }, h('h1', null, 'Check your inbox'), h('p', null, 'If that address has an account, a reset link is on its way. It works for one hour.'), h('a', { class: 'btn', href: '#/login' }, 'Back to sign in')));
+  }, h('a', { href: '#/login' }, 'Back to sign in')));
+}
+
+function pageReset(token) {
+  const pass = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10, placeholder: 'At least 10 characters' });
+  mount(authCard('Choose a new password', 'This signs you out on every device.', h('div', null, h('label', null, 'New password'), pass), 'Save password', async () => {
+    await api('POST', '/auth/reset', { token, password: pass.value });
+    S.me = null; toast('Password changed. Sign in with it now.'); go('/login');
+  }, h('a', { href: '#/login' }, 'Back to sign in')));
+}
+
+async function pageSignup(inviteToken, query) {
   let invite = null;
   if (inviteToken) { try { invite = await api('GET', '/invites/' + enc(inviteToken)); } catch (e) { return mount(h('div', { class: 'narrow card' }, h('h1', null, 'Invite problem'), h('p', null, e.message))); } }
   if (invite && S.me) { // already signed in: just accept
@@ -161,14 +180,15 @@ async function pageSignup(inviteToken) {
   const name = h('input', { autocomplete: 'name', placeholder: 'Your name' });
   const email = h('input', { type: 'email', autocomplete: 'username', required: true, value: invite ? invite.email : '', readOnly: !!invite });
   const pass = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10, placeholder: 'At least 10 characters' });
-  const fields = h('div', null, h('label', null, 'Name'), name, h('label', null, 'Email'), email, h('label', null, 'Password'), pass);
+  const code = first && S.cfg.setup_code ? h('input', { class: 'mono', required: true, autocomplete: 'off', value: (query && query.get('code')) || '' }) : null;
+  const fields = h('div', null, code ? [h('label', null, 'Setup code (from the server operator)'), code] : null, h('label', null, 'Name'), name, h('label', null, 'Email'), email, h('label', null, 'Password'), pass);
   const title = first ? 'Set up envx' : invite ? 'Join ' + invite.org : 'Create account';
   const sub = first ? 'Create the first account — it becomes the administrator of this server.' : invite ? 'You were invited as ' + invite.role + '.' : 'Free and open source.';
   mount(authCard(title, sub, fields, 'Create account', async () => {
-    await api('POST', '/auth/signup', { name: name.value, email: email.value, password: pass.value, invite: inviteToken || '' });
+    await api('POST', '/auth/signup', { name: name.value, email: email.value, password: pass.value, invite: code ? code.value.trim() : inviteToken || '' });
     await loadMe(); S.cfg.first_run = false;
     go(invite ? '/' : '/');
-  }, h('span', null, 'Already have an account? ', h('a', { href: '#/login' }, 'Sign in')), githubButton(inviteToken)));
+  }, h('span', null, 'Already have an account? ', h('a', { href: '#/login' }, 'Sign in')), githubButton(() => (code ? code.value.trim() : inviteToken))));
 }
 
 // ---------- organization home ----------
@@ -213,7 +233,7 @@ function newProjectModal(org) {
 
 // ---------- project: variables ----------
 function projectHead(org, proj, meta, active) {
-  const tabs = [['', 'Variables'], ['compare', 'Compare'], ['settings', 'Settings']];
+  const tabs = [['', 'Variables'], ['compare', 'Compare'], ['changes', 'Changes'], ['settings', 'Settings']];
   return [
     h('div', { class: 'small muted' }, h('a', { href: `#/o/${org}` }, meta.org.name), ' / '),
     h('h1', null, meta.project.name),
@@ -225,6 +245,7 @@ function projectHead(org, proj, meta, active) {
 async function pageProject(org, proj, tab, query) {
   const meta = await api('GET', `/orgs/${enc(org)}/projects/${enc(proj)}`);
   if (tab === 'settings') return pageSettings(org, proj, meta);
+  if (tab === 'changes') return pageChanges(org, proj, meta);
   if (tab === 'compare') return pageCompare(org, proj, meta, query);
   const envs = meta.envs;
   let env = query.get('env') || (envs.find((e) => e.can_read) || envs[0]).slug;
@@ -244,6 +265,7 @@ async function pageProject(org, proj, tab, query) {
   let items = [], canWrite = false;
 
   const base = `/orgs/${enc(org)}/projects/${enc(proj)}/secrets`;
+  const saved = (r, msg) => toast(r && r.pending ? 'Sent for approval. A teammate has to approve it.' : msg);
   const scopeOf = (it) => (it.scope === 'shared' ? '' : it.scope);
 
   async function reload() {
@@ -290,6 +312,8 @@ async function pageProject(org, proj, tab, query) {
     modal(isNew ? 'Add variable' : override ? 'Override ' + it.key + ' for ' + svc : 'Edit ' + it.key, h('div', null,
       h('label', null, 'Name'), key, h('label', null, 'Value'), value,
       isNew && svc ? h('label', { class: 'check' }, shared, 'Shared — available to every service in this environment') : null,
+      h('p', { class: 'muted small' }, 'Tip: ${OTHER_NAME} inserts the value of another variable.'),
+      curEnv.approval ? h('p', { class: 'small' }, '🛡 Changes here need a teammate\'s approval.') : null,
       h('p', { class: 'muted small' }, `Saving to ${curEnv.name} · ${(isNew && svc && shared.checked) ? 'shared' : (scopeName || 'shared')}`)),
     (close) => [
       !isNew && !override ? h('button', { class: 'danger', onclick: () => { close(); delVar(it); } }, 'Delete') : null,
@@ -298,15 +322,15 @@ async function pageProject(org, proj, tab, query) {
       h('button', { class: 'primary', onclick: async () => {
         const target = isNew ? (svc && !shared.checked ? svc : '') : scopeName;
         try {
-          await api('PUT', base, { env: curEnv.slug, service: target, set: { [key.value.trim()]: value.value } });
-          close(); toast('Saved'); reload();
+          const r = await api('PUT', base, { env: curEnv.slug, service: target, set: { [key.value.trim()]: value.value } });
+          close(); saved(r, 'Saved'); reload();
         } catch (e) { fail(e); }
       } }, 'Save')]);
   }
 
   function delVar(it) {
     confirmBox('Delete ' + it.key + '?', `This removes it from ${curEnv.name} (${it.scope}). You can restore it from history.`, 'Delete', async () => {
-      try { await api('PUT', base, { env: curEnv.slug, service: scopeOf(it), delete: [it.key] }); toast('Deleted'); reload(); } catch (e) { fail(e); }
+      try { saved(await api('PUT', base, { env: curEnv.slug, service: scopeOf(it), delete: [it.key] }), 'Deleted'); reload(); } catch (e) { fail(e); }
     });
   }
 
@@ -323,7 +347,7 @@ async function pageProject(org, proj, tab, query) {
           return h('tr', null, h('td', null, 'v' + v.version),
             h('td', null, v.action, h('div', { class: 'muted small' }, v.by + ' · ' + ago(v.at))), cell,
             h('td', null, canWrite ? h('button', { class: 'sm', onclick: async () => {
-              try { await api('POST', `${base}/rollback`, { env: curEnv.slug, service: scopeOf(it), key: it.key, version: v.version }); toast('Restored v' + v.version); document.querySelector('.overlay')?.remove(); reload(); } catch (e) { fail(e); }
+              try { saved(await api('POST', `${base}/rollback`, { env: curEnv.slug, service: scopeOf(it), key: it.key, version: v.version }), 'Restored v' + v.version); document.querySelector('.overlay')?.remove(); reload(); } catch (e) { fail(e); }
             } }, 'Restore') : null));
         })));
     } catch (e) { box.replaceChildren(h('p', { class: 'err' }, e.message)); }
@@ -336,14 +360,14 @@ async function pageProject(org, proj, tab, query) {
       (close) => [h('button', { onclick: close }, 'Cancel'), h('button', { class: 'primary', onclick: async () => {
         try {
           const r = await api('POST', `${base}/import`, { env: curEnv.slug, service: svc, content: ta.value, overwrite: ow.checked });
-          close(); toast(`${r.created.length} added, ${r.updated.length} updated`); reload();
+          close(); saved(r, `${r.created.length} added, ${r.updated.length} updated`); reload();
         } catch (e) { fail(e); }
       } }, 'Import')]);
   }
 
   const toolbar = h('div', { class: 'row', style: 'margin:.7rem 0' },
     svcSel, h('div', { class: 'grow' }, search),
-    h('button', { onclick: () => copy(items.map((i) => `${i.key}=${JSON.stringify(i.value)}`).join('\n') + '\n', '.env copied'), title: 'Copy as .env' }, '⧉ .env'),
+    h('button', { onclick: async () => { try { await copy(await api('GET', `${base}/export?env=${enc(curEnv.slug)}&service=${enc(svc)}&format=env`), '.env copied'); } catch (e) { fail(e); } }, title: 'Copy as .env' }, '⧉ .env'),
     h('button', { onclick: importModal, disabled: !curEnv.can_write }, '⇪ Paste .env'),
     h('button', { class: 'primary', onclick: () => editModal(null), disabled: !curEnv.can_write }, '＋ Add'));
 
@@ -394,9 +418,10 @@ async function pageSettings(org, proj, meta) {
   const roleSel = (cur, onch) => h('select', { class: 'sm', disabled: !isAdmin, onchange: onch }, rolesList.slice(0, 3).map((r) => h('option', { value: r, selected: r === cur }, r)));
   const envs = h('div', { class: 'card stack' }, h('h2', null, 'Environments & access'),
     h('p', { class: 'muted small' }, 'Minimum role required to read and to write each environment. Keep production to admins.'),
-    h('div', { class: 'scroll' }, h('table', { class: 'list' }, h('tr', null, h('th', null, 'Environment'), h('th', null, 'Read'), h('th', null, 'Write'), h('th')),
+    h('div', { class: 'scroll' }, h('table', { class: 'list' }, h('tr', null, h('th', null, 'Environment'), h('th', null, 'Read'), h('th', null, 'Write'), h('th', { title: 'A second person must approve every change' }, 'Approval'), h('th')),
       meta.envs.map((e) => h('tr', null, h('td', null, e.name), h('td', null, roleSel(e.read_role, async (ev) => { try { await api('PATCH', `${base}/envs/${e.slug}`, { read_role: ev.target.value }); toast('Updated'); } catch (x) { fail(x); } })),
         h('td', null, roleSel(e.write_role, async (ev) => { try { await api('PATCH', `${base}/envs/${e.slug}`, { write_role: ev.target.value }); toast('Updated'); } catch (x) { fail(x); } })),
+        h('td', null, h('input', { type: 'checkbox', 'aria-label': 'Require approval in ' + e.name, checked: e.approval, disabled: !isAdmin, onchange: async (ev) => { try { await api('PATCH', `${base}/envs/${e.slug}`, { approval: ev.target.checked }); toast('Updated'); } catch (x) { fail(x); } } })),
         h('td', { style: 'text-align:right' }, isAdmin ? h('button', { class: 'sm danger', onclick: () => confirmBox('Delete ' + e.name + '?', 'All variables in this environment are deleted permanently.', 'Delete', async () => {
           try { await api('DELETE', `${base}/envs/${e.slug}`); refresh(); } catch (x) { fail(x); } }) }, 'Delete') : null))))),
     isAdmin ? h('div', { class: 'row' }, h('div', { class: 'grow' }, en), h('button', { onclick: async () => { try { await api('POST', `${base}/envs`, { name: en.value }); refresh(); } catch (e) { fail(e); } } }, 'Add environment')) : null);
@@ -436,7 +461,57 @@ async function pageSettings(org, proj, meta) {
   const danger = isAdmin ? h('div', { class: 'card' }, h('h2', null, 'Danger zone'), h('button', { class: 'danger', onclick: () => confirmBox('Delete ' + meta.project.name + '?', 'All services, environments and variables are permanently deleted.', 'Delete project', async () => {
     try { await api('DELETE', base); go('/o/' + org); } catch (e) { fail(e); } }) }, 'Delete this project')) : null;
 
-  mount(layout(org, ...projectHead(org, proj, meta, 'settings'), h('div', { class: 'stack' }, setup, services, envs, githubCard(base, meta, isAdmin), tokens, general, danger)));
+  mount(layout(org, ...projectHead(org, proj, meta, 'settings'), h('div', { class: 'stack' }, setup, services, envs, githubCard(base, meta, isAdmin), webhooksCard(base, isAdmin), tokens, general, danger)));
+}
+
+// ---------- change requests ----------
+async function pageChanges(org, proj, meta) {
+  const base = `/orgs/${enc(org)}/projects/${enc(proj)}/changes`;
+  const { changes } = await api('GET', base);
+  const act = async (c, verb) => { try { await api('POST', `${base}/${c.id}/${verb}`); toast(verb === 'approve' ? 'Approved and applied' : 'Rejected'); } catch (e) { fail(e); } pageChanges(org, proj, meta); };
+  const review = async (c) => {
+    try {
+      const d = await api('GET', `${base}/${c.id}`);
+      modal('Change by ' + c.created_by, h('div', null, h('p', { class: 'muted small' }, c.env + ' · ' + (c.service || 'shared')),
+        h('table', { class: 'list' }, Object.entries(d.set || {}).map(([k, v]) => h('tr', null, h('td', { class: 'mono' }, k), h('td', { class: 'mono', style: 'word-break:break-all' }, v))),
+          (d.delete || []).map((k) => h('tr', null, h('td', { class: 'mono' }, k), h('td', { class: 'err' }, 'delete')))),
+        d.replace ? h('p', { class: 'err' }, 'Everything else in this scope will be deleted.') : null),
+      (close) => [c.can_review || c.mine ? h('button', { class: 'danger', onclick: () => { close(); act(c, 'reject'); } }, c.mine ? 'Withdraw' : 'Reject') : null,
+        c.can_review ? h('button', { class: 'primary', onclick: () => { close(); act(c, 'approve'); } }, 'Approve') : h('button', { onclick: close }, 'Close')]);
+    } catch (e) { fail(e); }
+  };
+  mount(layout(org, ...projectHead(org, proj, meta, 'changes'),
+    h('p', { class: 'muted' }, 'Environments with approval turned on (Settings) collect changes here until a second person approves them.'),
+    changes.length ? h('div', { class: 'card scroll' }, h('table', { class: 'list' }, changes.map((c) => h('tr', null,
+      h('td', null, h('b', null, c.env), ' · ', c.service || 'shared', h('div', { class: 'small mono', style: 'word-break:break-word' }, c.summary), h('div', { class: 'muted small' }, c.created_by + ' · ' + ago(c.created_at))),
+      h('td', { style: 'text-align:right' }, c.status === 'pending' ? h('button', { class: 'sm primary', onclick: () => review(c) }, c.can_review ? 'Review' : 'View')
+        : h('span', { class: 'pill gray' }, c.status, h('span', { class: 'small' }, c.reviewed_by ? ' by ' + c.reviewed_by : ''))))))) : h('div', { class: 'card empty' }, 'No change requests.')));
+}
+
+// ---------- webhooks ----------
+function webhooksCard(base, isAdmin) {
+  const box = h('div', { class: 'card stack' }, h('h2', null, 'Notifications'),
+    h('p', { class: 'muted small' }, 'Post to Slack, Discord or any HTTPS webhook when variables change. Names only, never values.'));
+  if (!isAdmin) return null;
+  const list = h('div'), url = h('input', { type: 'password', autocomplete: 'off', placeholder: 'https://hooks.slack.com/services/…' });
+  const draw = async () => {
+    try {
+      const { webhooks } = await api('GET', base + '/webhooks');
+      list.replaceChildren(webhooks.length ? h('table', { class: 'list' }, webhooks.map((w) => h('tr', null,
+        h('td', null, w.host, h('div', { class: 'muted small' }, w.last_status ? w.last_status + ' · ' + ago(w.last_at) : 'not used yet')),
+        h('td', { style: 'text-align:right;white-space:nowrap' }, h('button', { class: 'sm', onclick: async () => { try { const r = await api('POST', `${base}/webhooks/${w.id}/test`); toast(r.status === 'ok' ? 'Delivered' : r.status, r.status !== 'ok'); } catch (e) { fail(e); } draw(); } }, 'Test'), ' ',
+          h('button', { class: 'sm danger', onclick: async () => { try { await api('DELETE', `${base}/webhooks/${w.id}`); } catch (e) { fail(e); } draw(); } }, 'Remove'))))) : h('p', { class: 'muted' }, 'No webhooks.'));
+    } catch (e) { list.replaceChildren(h('p', { class: 'err' }, e.message)); }
+  };
+  box.append(list, h('div', { class: 'row' }, h('div', { class: 'grow' }, url), h('button', { onclick: async () => {
+    try {
+      const r = await api('POST', base + '/webhooks', { url: url.value }); url.value = ''; draw();
+      modal('Webhook added', h('div', null, h('p', null, 'For your own endpoint, check the X-Envx-Signature header (HMAC-SHA256 of the body) with this secret. Slack and Discord don\'t need it.'), h('pre', { class: 'mono', style: 'word-break:break-all;white-space:pre-wrap' }, r.secret)),
+        (close) => [h('button', { onclick: () => copy(r.secret, 'Copied') }, 'Copy'), h('button', { class: 'primary', onclick: close }, 'Done')]);
+    } catch (e) { fail(e); }
+  } }, 'Add webhook')));
+  draw();
+  return box;
 }
 
 // ---------- GitHub Actions sync card ----------
@@ -514,7 +589,7 @@ async function pageMembers(org) {
     h('div', { class: 'row' }, h('div', { class: 'grow' }, email), role, h('button', { class: 'primary', onclick: async () => {
       try {
         const r = await api('POST', `/orgs/${enc(org)}/invites`, { email: email.value, role: role.value });
-        linkBox.replaceChildren(h('p', { class: 'muted small' }, 'Send this link to ' + r.email + ' (valid 7 days):'), h('pre', { style: 'word-break:break-all;white-space:pre-wrap' }, r.link), h('button', { class: 'sm', onclick: () => copy(r.link, 'Invite link copied') }, 'Copy link'));
+        linkBox.replaceChildren(h('p', { class: 'muted small' }, (r.emailed ? 'Invitation e-mailed to ' : 'Send this link to ') + r.email + ' (valid 7 days):'), h('pre', { style: 'word-break:break-all;white-space:pre-wrap' }, r.link), h('button', { class: 'sm', onclick: () => copy(r.link, 'Invite link copied') }, 'Copy link'));
       } catch (e) { fail(e); }
     } }, 'Create invite link')), linkBox) : null;
   const members = h('div', { class: 'card' }, h('h2', null, 'Members'), h('table', { class: 'list' }, d.members.map((m) => h('tr', null,
@@ -558,18 +633,65 @@ async function pageCliApprove(query) {
 }
 
 // ---------- account ----------
+function twoFactorCard() {
+  const box = h('div', { class: 'card stack' });
+  const code = () => h('input', { class: 'mono', autocomplete: 'one-time-code', placeholder: '123456' });
+  const draw = () => {
+    if (S.me.two_factor) {
+      const c = code();
+      box.replaceChildren(h('h2', null, 'Two-factor authentication ', h('span', { class: 'pill' }, 'on')), h('p', { class: 'muted small' }, 'Enter a current code or a recovery code to turn it off.'), c,
+        h('button', { class: 'danger', onclick: async () => { try { await api('POST', '/me/2fa/disable', { code: c.value }); S.me.two_factor = false; toast('Two-factor is off'); draw(); } catch (e) { fail(e); } } }, 'Turn off'));
+      return;
+    }
+    box.replaceChildren(h('h2', null, 'Two-factor authentication'), h('p', { class: 'muted small' }, 'Ask for a code from an authenticator app when signing in with your password.'),
+      h('button', { onclick: async () => {
+        try {
+          const r = await api('POST', '/me/2fa/setup'); const c = code();
+          box.replaceChildren(h('h2', null, 'Set up two-factor'), h('p', null, '1. Add this key to your authenticator app (time-based), or on a phone ', h('a', { href: r.uri }, 'open it in the app'), '.'),
+            h('pre', { class: 'mono', style: 'word-break:break-all;white-space:pre-wrap' }, r.secret.match(/.{1,4}/g).join(' ')), h('button', { class: 'sm', onclick: () => copy(r.secret, 'Key copied') }, 'Copy key'),
+            h('label', null, '2. Enter the code it shows'), c,
+            h('button', { class: 'primary', onclick: async () => {
+              try {
+                const x = await api('POST', '/me/2fa/enable', { code: c.value }); S.me.two_factor = true; draw();
+                modal('Save your recovery codes', h('div', null, h('p', null, 'Each works once if you lose your phone. They are not shown again.'), h('pre', { class: 'mono' }, x.recovery_codes.join('\n'))),
+                  (close) => [h('button', { onclick: () => copy(x.recovery_codes.join('\n'), 'Copied') }, 'Copy'), h('button', { class: 'primary', onclick: close }, 'I saved them')]);
+              } catch (e) { fail(e); }
+            } }, 'Turn on'));
+        } catch (e) { fail(e); }
+      } }, 'Set up'));
+  };
+  draw();
+  return box;
+}
+
+function sessionsCard() {
+  const list = h('div');
+  const draw = async () => {
+    try {
+      const { sessions } = await api('GET', '/me/sessions');
+      list.replaceChildren(h('table', { class: 'list' }, sessions.map((s) => h('tr', null,
+        h('td', null, s.name || s.kind, s.current ? h('span', { class: 'pill' }, 'this one') : null, h('div', { class: 'muted small' }, 'used ' + ago(s.last_used || s.created_at))),
+        h('td', { style: 'text-align:right' }, s.current ? null : h('button', { class: 'sm danger', onclick: async () => { try { await api('DELETE', '/me/sessions/' + s.id); } catch (e) { fail(e); } draw(); } }, 'Sign out'))))));
+    } catch (e) { list.replaceChildren(h('p', { class: 'err' }, e.message)); }
+  };
+  draw();
+  return h('div', { class: 'card stack' }, h('h2', null, 'Signed-in devices'), list);
+}
+
 async function pageAccount() {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' }), nw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 10 characters' });
   mount(layout(null, h('h1', null, 'Account'), h('div', { class: 'stack', style: 'margin-top:.8rem' },
     h('div', { class: 'card' }, h('b', null, S.me.user.name), h('div', { class: 'muted' }, S.me.user.email)),
     h('div', { class: 'card stack' }, h('h2', null, 'Change password'), h('label', null, 'Current password (leave empty if you signed in with GitHub)'), cur, h('label', null, 'New password'), nw,
       h('button', { onclick: async () => { try { await api('POST', '/me/password', { current: cur.value, new: nw.value }); toast('Password changed — other sessions signed out'); cur.value = nw.value = ''; } catch (e) { fail(e); } } }, 'Update password')),
-    h('div', { class: 'card stack' }, h('h2', null, 'CLI'), h('pre', null, `envx login --server ${location.origin}`), h('p', { class: 'muted small' }, 'Install the envx binary, then log in with your email and password.')),
+    twoFactorCard(), sessionsCard(),
+    h('div', { class: 'card stack' }, h('h2', null, 'CLI'), h('pre', null, `envx login --web --server ${location.origin}`), h('p', { class: 'muted small' }, 'Install the envx binary, run this, and approve in your browser.')),
     h('button', { class: 'danger', onclick: async () => { await api('POST', '/auth/logout'); S.me = null; go('/login'); } }, 'Sign out'))));
 }
 
 // ---------- router ----------
 async function route() {
+  document.querySelectorAll('.overlay').forEach((o) => o.remove()); // a dialog belongs to the page it was opened on
   try {
     if (!S.cfg) S.cfg = await api('GET', '/config');
     const raw = location.hash.replace(/^#/, '') || '/';
@@ -578,7 +700,9 @@ async function route() {
     const seg = path.split('/').filter(Boolean).map(decodeURIComponent);
 
     if (seg[0] === 'login') { if (S.cfg.first_run) return go('/signup'); return pageLogin(query); }
-    if (seg[0] === 'signup') { if (!S.me) await loadMe().catch(() => {}); return pageSignup(null); }
+    if (seg[0] === 'signup') { if (!S.me) await loadMe().catch(() => {}); return pageSignup(null, query); }
+    if (seg[0] === 'forgot') return pageForgot();
+    if (seg[0] === 'reset') return pageReset(seg[1] || '');
     if (seg[0] === 'join') { if (!S.me) await loadMe().catch(() => {}); return pageSignup(seg[1]); }
 
     if (!S.me) { try { await loadMe(); } catch {

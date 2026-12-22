@@ -161,17 +161,29 @@ type changeResult struct {
 	Skipped   int      `json:"skipped"`
 }
 
-func (a *App) apply(sc *scopeCtx, set map[string]string, del []string, replace, skipExisting bool, actor string) (*changeResult, error) {
+func validateChange(set map[string]string, del []string) error {
 	if len(set)+len(del) > maxChangeKeys {
-		return nil, errf(400, "too many changes in one request (max %d)", maxChangeKeys)
+		return errf(400, "too many changes in one request (max %d)", maxChangeKeys)
 	}
 	for k, v := range set {
 		if !dotenv.KeyRe.MatchString(k) {
-			return nil, errf(400, "invalid variable name %q (use letters, digits and underscores)", k)
+			return errf(400, "invalid variable name %q (use letters, digits and underscores)", k)
 		}
 		if len(v) > maxValueLen {
-			return nil, errf(400, "value for %s is too large", k)
+			return errf(400, "value for %s is too large", k)
 		}
+	}
+	return nil
+}
+
+func (a *App) apply(sc *scopeCtx, set map[string]string, del []string, replace, skipExisting bool, actor string) (*changeResult, error) {
+	if err := validateChange(set, del); err != nil {
+		return nil, err
+	}
+	// `pull` writes expanded values. If one comes back unchanged, keep the stored ${REFERENCE}.
+	expanded := map[string]string{}
+	if items, err := a.load(sc, true); err == nil {
+		expanded = expandRefs(itemMap(items))
 	}
 	dek, err := a.dek(sc.acc.Proj)
 	if err != nil {
@@ -200,7 +212,7 @@ func (a *App) apply(sc *scopeCtx, set map[string]string, del []string, replace, 
 		}
 		if exists {
 			old, err := vault.Open(dek, cur, aad(pid, eid, sid, k))
-			if err == nil && string(old) == v {
+			if err == nil && (string(old) == v || (hasRef(string(old)) && expanded[k] == v)) {
 				res.Unchanged++
 				continue
 			}
@@ -325,16 +337,7 @@ func (a *App) handleSecretsPut(w http.ResponseWriter, r *http.Request, p *Princi
 	if err != nil {
 		return err
 	}
-	res, err := a.apply(sc, in.Set, in.Delete, in.Replace, false, p.User.Email)
-	if err != nil {
-		return err
-	}
-	a.auditChange(p, sc, "secrets.update", res)
-	if changed(res) {
-		a.afterChange(sc)
-	}
-	writeJSON(w, 200, res)
-	return nil
+	return a.commit(w, p, sc, change{Set: in.Set, Delete: in.Delete, Replace: in.Replace}, "secrets.update")
 }
 
 func (a *App) handleSecretsImport(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -359,16 +362,7 @@ func (a *App) handleSecretsImport(w http.ResponseWriter, r *http.Request, p *Pri
 	for _, kv := range pairs {
 		set[kv.Key] = kv.Value
 	}
-	res, err := a.apply(sc, set, nil, false, !in.Overwrite, p.User.Email)
-	if err != nil {
-		return err
-	}
-	a.auditChange(p, sc, "secrets.import", res)
-	if changed(res) {
-		a.afterChange(sc)
-	}
-	writeJSON(w, 200, res)
-	return nil
+	return a.commit(w, p, sc, change{Set: set, SkipExisting: !in.Overwrite}, "secrets.import")
 }
 
 // ---------- export (used by the CLI and CI) ----------
@@ -386,10 +380,7 @@ func (a *App) handleSecretsExport(w http.ResponseWriter, r *http.Request, p *Pri
 	if err != nil {
 		return err
 	}
-	m := make(map[string]string, len(items))
-	for _, it := range items {
-		m[it.Key] = it.Value
-	}
+	m := expandRefs(itemMap(items))
 	a.audit(p, sc.acc.Org.ID, sc.acc.Proj.ID, "secrets.pull", scopeLabel(sc), fmt.Sprintf("%d keys", len(m)))
 	switch q.Get("format") {
 	case "json":
@@ -467,29 +458,21 @@ func (a *App) handleSecretsRollback(w http.ResponseWriter, r *http.Request, p *P
 	if err != nil {
 		return errf(404, "version not found")
 	}
-	var res *changeResult
+	ch := change{}
 	if enc == nil {
-		res, err = a.apply(sc, nil, []string{in.Key}, false, false, p.User.Email)
+		ch.Delete = []string{in.Key}
 	} else {
-		dek, err2 := a.dek(sc.acc.Proj)
-		if err2 != nil {
-			return err2
+		dek, err := a.dek(sc.acc.Proj)
+		if err != nil {
+			return err
 		}
-		pt, err2 := vault.Open(dek, enc, aad(sc.acc.Proj.ID, sc.env.ID, sc.svcID, in.Key))
-		if err2 != nil {
-			return err2
+		pt, err := vault.Open(dek, enc, aad(sc.acc.Proj.ID, sc.env.ID, sc.svcID, in.Key))
+		if err != nil {
+			return err
 		}
-		res, err = a.apply(sc, map[string]string{in.Key: string(pt)}, nil, false, false, p.User.Email)
+		ch.Set = map[string]string{in.Key: string(pt)}
 	}
-	if err != nil {
-		return err
-	}
-	a.auditChange(p, sc, "secrets.rollback", res)
-	if changed(res) {
-		a.afterChange(sc)
-	}
-	writeJSON(w, 200, res)
-	return nil
+	return a.commit(w, p, sc, ch, "secrets.rollback")
 }
 
 // ---------- drift: which keys exist in which environments ----------

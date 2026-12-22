@@ -21,6 +21,12 @@ func main() {
 				os.Exit(1)
 			}
 			return
+		case "admin":
+			if err := server.Admin(server.ConfigFromEnv(), os.Args[2:]); err != nil {
+				fmt.Fprintln(os.Stderr, brand.Name+": "+err.Error())
+				os.Exit(1)
+			}
+			return
 		case "healthcheck":
 			addr := os.Getenv("ENVX_ADDR")
 			if addr == "" || addr[0] == ':' {

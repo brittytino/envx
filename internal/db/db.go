@@ -155,6 +155,40 @@ CREATE TABLE sync_targets(
   created_at INTEGER NOT NULL
 );
 CREATE INDEX idx_targets_project ON sync_targets(project_id, env_id);
+`, `
+ALTER TABLE users ADD COLUMN totp_secret BLOB;
+ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN totp_last INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN recovery_codes TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE environments ADD COLUMN approval INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE resets(
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE webhooks(
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  host TEXT NOT NULL,
+  config_enc BLOB NOT NULL,
+  last_status TEXT NOT NULL DEFAULT '',
+  last_at INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE change_requests(
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  env_id TEXT NOT NULL REFERENCES environments(id) ON DELETE CASCADE,
+  service_id TEXT NOT NULL DEFAULT '',
+  payload BLOB NOT NULL,
+  summary TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  reviewed_by TEXT NOT NULL DEFAULT '',
+  reviewed_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_changes_project ON change_requests(project_id, status);
 `}
 
 // Open opens (creating if needed) the database under dataDir.

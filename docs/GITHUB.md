@@ -24,7 +24,7 @@ Neither feature gives envx access to your source code.
    ENVX_GITHUB_CLIENT_ID=…
    ENVX_GITHUB_CLIENT_SECRET=…
    ```
-   On AWS, put the two values into the stack's `GitHubOAuthSecret` (see below) and run `sudo envx-update`.
+   On AWS, see [AWS stack](#aws-stack).
 
 A **Continue with GitHub** button appears on the sign-in page. envx asks GitHub only for `read:user user:email` — it can read your profile and verified email addresses, nothing else.
 
@@ -40,7 +40,7 @@ GitHub Enterprise Server: also set `ENVX_GITHUB_URL=https://ghe.example.com` and
 | New person, server is `open` mode | Account is created. |
 | Very first user on a fresh server | Becomes the administrator. |
 
-GitHub accounts have no password. To use the CLI, run `envx login --web`.
+GitHub sign-in relies on GitHub's own two-factor; envx's code is asked only for password sign-in. GitHub accounts have no password. To use the CLI, run `envx login --web`.
 
 ### `envx login --web`
 
@@ -117,13 +117,5 @@ Alternatively skip sync entirely and fetch at run time with a scoped, read-only 
 
 ## AWS stack
 
-The CloudFormation stack creates an empty `GitHubOAuthSecret`. To enable GitHub login:
-
-```bash
-aws secretsmanager put-secret-value \
-  --secret-id <GitHubOAuthSecretArn from the stack outputs> \
-  --secret-string '{"client_id":"…","client_secret":"…"}'
-# then on the instance (aws ssm start-session --target <InstanceId>):
-sudo envx-update
-```
-Use the stack output `GitHubCallbackUrl` as the OAuth app's callback URL. The sync feature needs no extra setup — the instance already has outbound internet access.
+Use the stack output `GitHubCallbackUrl` as the OAuth app's callback URL, then follow
+[Optional settings](DEPLOY-AWS.md#optional-settings-github-login-e-mail). Secret sync needs no setup.

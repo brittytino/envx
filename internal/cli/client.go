@@ -63,6 +63,7 @@ func newClient(server, token string) *client {
 type apiError struct {
 	Status int
 	Msg    string
+	OTP    bool // the server wants a two-factor code
 }
 
 func (e *apiError) Error() string { return e.Msg }
@@ -90,12 +91,15 @@ func (c *client) req(method, path string, body any) ([]byte, error) {
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		var e struct{ Error string }
+		var e struct {
+			Error string
+			OTP   bool `json:"otp_required"`
+		}
 		json.Unmarshal(b, &e)
 		if e.Error == "" {
 			e.Error = fmt.Sprintf("server returned %s", resp.Status)
 		}
-		return nil, &apiError{resp.StatusCode, e.Error}
+		return nil, &apiError{resp.StatusCode, e.Error, e.OTP}
 	}
 	return b, nil
 }

@@ -65,6 +65,14 @@ func (v *Vault) UnwrapDEK(wrapped []byte) ([]byte, error) {
 	return Open(v.master, wrapped, []byte("envx-dek"))
 }
 
+// SealMaster / OpenMaster protect instance-level data that belongs to no project (e.g. 2FA secrets).
+func (v *Vault) SealMaster(pt []byte, aad string) ([]byte, error) {
+	return Seal(v.master, pt, []byte("envx-instance|"+aad))
+}
+func (v *Vault) OpenMaster(blob []byte, aad string) ([]byte, error) {
+	return Open(v.master, blob, []byte("envx-instance|"+aad))
+}
+
 // Seal encrypts with AES-256-GCM. Output is nonce||ciphertext.
 func Seal(key, plaintext, aad []byte) ([]byte, error) {
 	gcm, err := newGCM(key)

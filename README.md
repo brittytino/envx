@@ -18,6 +18,10 @@ envx run -- npm run dev        # variables are injected; nothing is written to d
 - **Private repos just work.** Secrets never live in git. The only file you commit is `.envx.json` (server, org, project, service paths — no secrets). envx never reads your code.
 - **Safe by default.** AES-256-GCM encryption, per-environment access (developers can't read production), version history with rollback, audit log, scoped read-only tokens for CI.
 - **GitHub-native.** Sign in with GitHub, `envx login --web` from any terminal, and sync variables into **GitHub Actions secrets** (repos or environments, private repos included) — see [docs/GITHUB.md](docs/GITHUB.md).
+- **Safe changes.** Require a second person's approval for production, get Slack/Discord/webhook notifications, and roll back any variable.
+- **`${REFERENCES}`** between variables: `DATABASE_URL=postgres://${DB_USER}@${DB_HOST}/app`. Write `$${X}` for a literal `${X}`.
+- **Leak scanner.** `envx scan --history` finds your *real* secret values in the repo and its git history.
+- **Accounts done properly.** Two-factor sign-in with recovery codes, device list, password reset by e-mail.
 - **Mobile friendly.** The web UI is an installable PWA — check or fix a variable from your phone.
 - **Free. Forever.** MIT licensed. No billing, no telemetry, no feature paywall.
 
@@ -63,6 +67,8 @@ envx run -- npm run dev
 | `envx services add api apps/api` | Register a monorepo service |
 | `envx token create --name ci -e production -s api` | Read-only token for CI / servers |
 | `envx invite teammate@co.com --role member` | Invite link for an organization |
+| `envx scan [--history]` | Find real secret values committed to this repo (exit code 1 if any) |
+| `envx changes [show \| approve \| reject <id>]` | Review changes to environments that need approval |
 | `envx login --web` | Sign in through the browser (works with GitHub accounts) |
 | `envx github connect \| add \| sync \| status` | Sync variables to GitHub Actions secrets |
 
@@ -102,15 +108,17 @@ envx only ever updates or deletes secrets it created itself. Full guide: [docs/G
 Create a token: `envx token create --name github-actions -e production` and save it as the repository secret `ENVX_TOKEN`.
 
 ```yaml
-- name: Install envx
-  run: |
-    curl -fsSL https://github.com/brittytino/envx/releases/latest/download/envx-linux-amd64 -o envx
-    sudo install envx /usr/local/bin/envx
-- run: envx run -e production -s api -- ./deploy.sh
-  env:
-    ENVX_SERVER: https://env.example.com
-    ENVX_TOKEN: ${{ secrets.ENVX_TOKEN }}
+- uses: actions/checkout@v5
+- uses: brittytino/envx@main        # installs the CLI, exports the variables, masks them in logs
+  with:
+    server: https://env.example.com
+    token: ${{ secrets.ENVX_TOKEN }}
+    env: production
+    service: api
+- run: ./deploy.sh
 ```
+Pin `@main` to a release tag for production use. Leave out `env` to only install the CLI and use `envx run -- …` yourself.
+
 Works for private repositories — the token is the only credential, and it can be limited to one environment and one service.
 
 ## Access model
@@ -143,7 +151,12 @@ Each environment has a minimum *read* role and *write* role. Defaults: `developm
 | `ENVX_SIGNUP` | `invite` | `invite` (admins invite people) or `open` |
 | `ENVX_GITHUB_CLIENT_ID` / `ENVX_GITHUB_CLIENT_SECRET` | – | enables **Continue with GitHub** (OAuth app; [setup](docs/GITHUB.md)) |
 | `ENVX_GITHUB_URL` / `ENVX_GITHUB_API` | github.com | for GitHub Enterprise Server |
+| `ENVX_SETUP_CODE` | – | must be entered to create the first account; set it on public servers |
+| `ENVX_SMTP_URL` / `ENVX_SMTP_FROM` | – | `smtp://user:pass@host:587` or `smtps://…:465`; enables invite e-mails and password reset (also needs `ENVX_PUBLIC_URL`) |
+| `ENVX_ALLOW_PRIVATE_WEBHOOKS` | off | `1` allows webhooks to `http://` and private addresses |
 | `ENVX_TRUST_PROXY` | off | set `1` only behind a reverse proxy you control (trusts `X-Forwarded-For`) |
+
+On the server itself: `envx admin reset-password <email>` (also clears 2FA), `envx admin backup <file>` (safe while running), `envx admin test-email <address>`.
 
 CLI: `ENVX_SERVER`, `ENVX_TOKEN`, `ENVX_ENV`, `ENVX_SERVICE`.
 

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -126,14 +127,15 @@ func (a *App) handleProjectGet(w http.ResponseWriter, r *http.Request, p *Princi
 		return errForbidden
 	}
 	envs := []map[string]any{}
-	rows, err := a.db.Query(`SELECT slug,name,read_role,write_role FROM environments WHERE project_id=? ORDER BY position,slug`, acc.Proj.ID)
+	rows, err := a.db.Query(`SELECT slug,name,read_role,write_role,approval FROM environments WHERE project_id=? ORDER BY position,slug`, acc.Proj.ID)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var s, n, rr, wr string
-		rows.Scan(&s, &n, &rr, &wr)
-		envs = append(envs, map[string]any{"slug": s, "name": n, "read_role": rr, "write_role": wr,
+		var approval bool
+		rows.Scan(&s, &n, &rr, &wr, &approval)
+		envs = append(envs, map[string]any{"slug": s, "name": n, "read_role": rr, "write_role": wr, "approval": approval,
 			"can_read": rank[acc.Role] >= rank[rr], "can_write": rank[acc.Role] >= rank[wr]})
 	}
 	rows.Close()
@@ -277,6 +279,7 @@ func (a *App) handleServiceDelete(w http.ResponseWriter, r *http.Request, p *Pri
 	tx.Exec(`DELETE FROM secret_versions WHERE service_id=?`, sid)
 	tx.Exec(`DELETE FROM tokens WHERE service_id=?`, sid)
 	tx.Exec(`DELETE FROM sync_targets WHERE service_id=?`, sid)
+	tx.Exec(`DELETE FROM change_requests WHERE service_id=?`, sid)
 	tx.Exec(`DELETE FROM services WHERE id=?`, sid)
 	if err := tx.Commit(); err != nil {
 		return err
@@ -293,7 +296,11 @@ func (a *App) handleEnvCreate(w http.ResponseWriter, r *http.Request, p *Princip
 	if err != nil {
 		return err
 	}
-	var in struct{ Name, ReadRole, WriteRole string }
+	var in struct {
+		Name      string `json:"name"`
+		ReadRole  string `json:"read_role"`
+		WriteRole string `json:"write_role"`
+	}
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
@@ -334,7 +341,11 @@ func (a *App) handleEnvUpdate(w http.ResponseWriter, r *http.Request, p *Princip
 	if err != nil {
 		return err
 	}
-	var in struct{ ReadRole, WriteRole string }
+	var in struct {
+		ReadRole  string `json:"read_role"`
+		WriteRole string `json:"write_role"`
+		Approval  *bool  `json:"approval"`
+	}
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
@@ -347,8 +358,14 @@ func (a *App) handleEnvUpdate(w http.ResponseWriter, r *http.Request, p *Princip
 	if !validRole(in.ReadRole) || !validRole(in.WriteRole) {
 		return errf(400, "invalid role")
 	}
-	a.db.Exec(`UPDATE environments SET read_role=?, write_role=? WHERE id=?`, in.ReadRole, in.WriteRole, e.ID)
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "env.access", e.Slug, "read="+in.ReadRole+" write="+in.WriteRole)
+	approval := e.Approval
+	if in.Approval != nil {
+		approval = *in.Approval
+	}
+	if _, err := a.db.Exec(`UPDATE environments SET read_role=?, write_role=?, approval=? WHERE id=?`, in.ReadRole, in.WriteRole, approval, e.ID); err != nil {
+		return err
+	}
+	a.audit(p, acc.Org.ID, acc.Proj.ID, "env.access", e.Slug, fmt.Sprintf("read=%s write=%s approval=%v", in.ReadRole, in.WriteRole, approval))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }

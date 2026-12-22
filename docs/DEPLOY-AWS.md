@@ -1,72 +1,81 @@
-# Deploy envx on AWS (isolated)
+# Deploy on AWS
 
-`deploy/aws/envx.yaml` is a single CloudFormation stack. It creates **only its own resources** and doesn't reference, modify or share anything that already exists in your account.
+One CloudFormation stack, [`deploy/aws/envx.yaml`](../deploy/aws/envx.yaml). It creates everything it needs and **touches nothing that already exists** in your account.
 
-> Status: the template passes `cfn-lint`. It has **not** yet been deployed end-to-end — do a trial deploy in a throw-away stack first and check the bootstrap log (`/var/log/envx-bootstrap.log`).
+> Status: the template lints clean, and its boot script has been run end to end with real containers and simulated AWS calls. It has **not** yet been deployed to a real AWS account. Treat your first deploy as a trial, before storing real secrets.
 
-## What it creates
-
-| Resource | Why | On `delete-stack` |
+| Created | Purpose | When you delete the stack |
 |---|---|---|
-| Dedicated VPC `10.77.0.0/24`, 1 public subnet, IGW, route table | Isolation — nothing is shared with your other workloads | deleted |
-| Security group (80/443 only, **no SSH**) | Minimal exposure | deleted |
-| 1 × EC2 (`t4g.micro` by default), IMDSv2 only | Runs envx + Caddy (automatic HTTPS) in Docker | deleted |
-| 1 × encrypted gp3 EBS **data volume** | Holds the SQLite database | **snapshotted, then deleted** |
-| Elastic IP | Stable address for DNS | released |
-| Secrets Manager secret (master key) | Master-key seed (kept **off** the data volume) | **retained** (you need it to read old snapshots) |
-| Secrets Manager secret (GitHub OAuth) | Optional "Continue with GitHub" credentials, empty by default — see [GITHUB.md](GITHUB.md) | deleted |
-| IAM role | Can read **only** those two secrets; plus SSM Session Manager for shell access | deleted |
-| DLM policy + role | Daily snapshot of the data volume, keeps 14 | deleted |
+| VPC, subnet, internet gateway, network interface | Its own private network | deleted |
+| Security group | Ports 80 and 443 only. No SSH. | deleted |
+| EC2 instance (`t4g.micro`) + Elastic IP | Runs envx and Caddy (automatic HTTPS) | deleted |
+| Encrypted data volume | The database | **final snapshot kept** |
+| Secret: master key | Decrypts the database. Never stored on the data volume. | **kept** |
+| Secret: extra settings, SSM parameter: settings | Configuration | deleted |
+| IAM role | Reads only the three items above, plus Session Manager | deleted |
+| Snapshot policy | Daily backup, 14 kept | deleted |
 
-No NAT gateway, no load balancer, no RDS, no S3 bucket. Roughly one small instance + ~20 GB of EBS + one public IPv4 address — on the order of **$10–12 per month**; confirm with the AWS pricing calculator for your region.
+Rough cost: a t4g.micro, 20 GB of disk, one public IPv4 address and two secrets, about **$12-14 per month**. Check the AWS calculator for your region.
 
 ## Deploy
 
-1. **Image.** Publish the image (the CI workflow pushes `ghcr.io/brittytino/envx` for tags `v*`, multi-arch), or build it yourself:
-   ```bash
-   docker buildx build --platform linux/arm64,linux/amd64 -t ghcr.io/brittytino/envx:latest --push .
-   ```
-   Make the package public, or the instance won't be able to pull it.
+You need the AWS CLI signed in to an account where you may create IAM roles. This is one line, so it works in PowerShell too:
 
-2. **Create the stack** (needs `CAPABILITY_IAM` because it creates its own roles):
-   ```bash
-   aws cloudformation deploy \
-     --stack-name envx \
-     --template-file deploy/aws/envx.yaml \
-     --capabilities CAPABILITY_IAM \
-     --parameter-overrides ImageUri=ghcr.io/brittytino/envx:latest DomainName=env.example.com
-   ```
-   Omit `DomainName` to try it over plain HTTP at the IP first.
+```
+aws cloudformation deploy --stack-name envx --template-file deploy/aws/envx.yaml --capabilities CAPABILITY_IAM --parameter-overrides DomainName=env.example.com
+```
 
-3. **DNS.** Create an `A` record for your domain pointing at the `ElasticIp` output. Caddy gets a free certificate automatically (ports 80/443 must be reachable).
+It only succeeds once envx is actually answering. No domain yet? Leave out `--parameter-overrides …` to try it over plain HTTP. **Don't store real secrets until you use a domain:** without HTTPS they travel unencrypted.
 
-4. Open the `Url` output and **create the first account** — it becomes the administrator.
+1. **See the outputs:** `aws cloudformation describe-stacks --stack-name envx --query "Stacks[0].Outputs" --output table`
+2. **DNS:** create an `A` record for your domain pointing to `ElasticIp`. The certificate is issued automatically once DNS works.
+3. **First account:** open a shell on the server (EC2 console → the instance → *Connect* → *Session Manager*, nothing to install) and run `sudo envx-setup-link`. Open the link it prints. Nobody without it can claim your server.
+4. Turn on two-factor under **Account**.
 
-Useful parameters: `AllowedCidr` (restrict to your office/VPN), `SignupMode` (`invite`/`open`), `InstanceType`, `Architecture` (`arm64` with `t4g.*`, `x86_64` with `t3.*`), `DataVolumeGiB`.
+Other parameters: `AllowedCidr` (limit to an office or VPN range; HTTPS certificates need port 80 or 443 open to the internet when they are issued and renewed), `SignupMode`, `InstanceType` with `Architecture`, `DataVolumeGiB`, `ImageUri`.
+
+## Optional settings (GitHub login, e-mail)
+
+Put them in the secret from the `ExtraSettingsSecretArn` output. In the console: Secrets Manager → that secret → *Edit* → *Plaintext*:
+
+```json
+{
+  "ENVX_GITHUB_CLIENT_ID": "…",
+  "ENVX_GITHUB_CLIENT_SECRET": "…",
+  "ENVX_SMTP_URL": "smtp://user:password@email-smtp.us-east-1.amazonaws.com:587",
+  "ENVX_SMTP_FROM": "envx@example.com"
+}
+```
+
+Then on the server: `sudo envx-update`. Test mail with `sudo envx-admin test-email you@example.com`. Special characters in the SMTP password must be URL-encoded (`+` → `%2B`, `/` → `%2F`).
 
 ## Operate
 
-```bash
-aws ssm start-session --target <InstanceId>      # shell, no SSH needed (see Outputs)
-sudo envx-update                                 # pull the latest image and restart; data untouched
-sudo envx-update ghcr.io/brittytino/envx:v0.2.0     # or pin a version
-sudo docker logs envx
+| On the server | |
+|---|---|
+| `sudo envx-update` | Re-read settings, pull the latest image, restart. Data is untouched; a few seconds of downtime. |
+| `sudo envx-update ghcr.io/brittytino/envx:v0.1.0` | Same, with a specific version |
+| `sudo envx-admin reset-password a@b.com` | Rescue a locked-out user (also turns off their 2FA) |
+| `sudo docker logs envx` · `sudo docker logs caddy` | Logs |
+| `sudo cat /var/log/envx-bootstrap.log` | First-boot log |
+| `sudo dnf upgrade --releasever=latest`, then reboot | Operating-system updates |
+
+**Changing a parameter** (for example adding a domain): run the deploy command again with the new value, then `sudo envx-update` on the server. `DomainName`, `SignupMode` and `ImageUri` never touch the instance. Changing `InstanceType` can make AWS replace the instance if a newer Amazon Linux exists; the data volume can't be attached twice, so that update would roll back. Resize from the EC2 console instead.
+
+## Restore a backup
+
+Deploy a **new** stack from a snapshot, using the old stack's master key:
+
+```
+aws cloudformation deploy --stack-name envx-restored --template-file deploy/aws/envx.yaml --capabilities CAPABILITY_IAM --parameter-overrides DomainName=env.example.com RestoreSnapshotId=snap-… ExistingMasterKeySecretArn=arn:aws:secretsmanager:…
 ```
 
-**Backups.** Daily EBS snapshots (14 kept) are automatic. To restore: create a volume from a snapshot, attach it to a new stack via a replacement deployment, keep the **same** master-key secret.
+Without that secret the snapshot can't be decrypted by anyone, including you. Don't delete it.
 
-**Master key.** The key is derived from the Secrets Manager secret (`MasterKeySecretArn` output). Losing it means losing the ability to decrypt the data — don't delete the secret while you still need the data.
+## If the deploy fails
+
+CloudFormation rolls back and removes what it created. To look at the server first, add `--disable-rollback` and read `/var/log/envx-bootstrap.log`. The usual cause is an image the instance can't pull (the GHCR package must be public).
 
 ## Remove everything
 
-```bash
-aws cloudformation delete-stack --stack-name envx
-```
-Then, only if you are sure you no longer need the data, delete the retained secret and the final EBS snapshot manually.
-
-## Hardening checklist
-
-- Use a real domain (HTTPS) and set `AllowedCidr` to a VPN/office range if the team is small.
-- Keep `SignupMode=invite`.
-- Create separate **tokens per pipeline**, scoped to one environment/service; rotate by revoking.
-- Review the audit log (Organization → Audit log).
+`aws cloudformation delete-stack --stack-name envx`. Then delete the leftover snapshots and the master-key secret yourself, once you are sure you don't need the data.

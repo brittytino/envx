@@ -22,7 +22,8 @@ h1{font-size:1.45rem;margin:.2rem 0} h2{font-size:1.1rem;margin:0 0 .6rem} h3{fo
   padding:.55rem max(1rem,env(safe-area-inset-right)) .55rem max(1rem,env(safe-area-inset-left));display:flex;gap:.6rem;align-items:center}
 .brand{display:flex;gap:.45rem;align-items:center;font-weight:700;color:var(--text)}
 .brand img{width:24px;height:24px;border-radius:6px}
-.top select{max-width:46vw}
+.top select{max-width:46vw;min-width:0;flex:0 1 auto;text-overflow:ellipsis}
+.top .btn{flex:none}
 .wrap{max-width:980px;margin:0 auto;padding:1rem max(1rem,env(safe-area-inset-left)) 4rem}
 .narrow{max-width:420px;width:calc(100% - 2rem);margin:8vh auto 0}
 

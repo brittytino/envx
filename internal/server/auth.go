@@ -52,7 +52,8 @@ func (a *App) handleConfig(w http.ResponseWriter, r *http.Request, p *Principal)
 	writeJSON(w, 200, map[string]any{
 		"name": brand.Name, "version": brand.Version,
 		"first_run": a.userCount() == 0, "signup": a.cfg.Signup,
-		"github": a.githubEnabled(),
+		"github": a.githubEnabled(), "email": a.emailEnabled(),
+		"setup_code": a.userCount() == 0 && a.cfg.SetupCode != "",
 	})
 	return nil
 }
@@ -64,6 +65,7 @@ type authReq struct {
 	Invite   string `json:"invite"`
 	Client   string `json:"client"` // "cli" returns a bearer token instead of a cookie
 	Device   string `json:"device"`
+	OTP      string `json:"otp"` // 2FA or recovery code
 }
 
 func (a *App) startSession(w http.ResponseWriter, userID, client, device string) (token string, err error) {
@@ -110,6 +112,9 @@ func (a *App) handleSignup(w http.ResponseWriter, r *http.Request, p *Principal)
 	// who may sign up?
 	var inv struct{ id, orgID, role string }
 	first := a.userCount() == 0
+	if first && !a.setupCodeOK(in.Invite) {
+		return errf(403, "enter the setup code for this server")
+	}
 	if !first {
 		if in.Invite != "" {
 			var invEmail string
@@ -211,6 +216,14 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request, p *Principal) 
 	if !checkPassword(hash, in.Password) {
 		return errf(401, "incorrect email or password")
 	}
+	if need, ok := a.check2FA(u.ID, in.OTP); need && !ok {
+		msg := "enter the 6-digit code from your authenticator app"
+		if in.OTP != "" {
+			msg = "that code is not valid"
+		}
+		writeJSON(w, 401, map[string]any{"error": msg, "otp_required": true})
+		return nil
+	}
 	tok, err := a.startSession(w, u.ID, in.Client, in.Device)
 	if err != nil {
 		return err
@@ -245,7 +258,7 @@ func (a *App) handleMe(w http.ResponseWriter, r *http.Request, p *Principal) err
 		rows.Scan(&slug, &name, &personal, &role)
 		orgs = append(orgs, map[string]any{"slug": slug, "name": name, "personal": personal, "role": role})
 	}
-	writeJSON(w, 200, map[string]any{"user": User2{p.User.ID, p.User.Email, p.User.Name}, "orgs": orgs})
+	writeJSON(w, 200, map[string]any{"user": User2{p.User.ID, p.User.Email, p.User.Name}, "orgs": orgs, "two_factor": a.has2FA(p.User.ID)})
 	return nil
 }
 

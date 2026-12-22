@@ -43,6 +43,14 @@ type Config struct {
 	GitHubURL, GitHubAPI string
 	// SyncDelay debounces automatic GitHub syncs (default 3s).
 	SyncDelay time.Duration
+
+	// SetupCode, when set, must be entered to create the very first account. It stops a stranger from
+	// claiming a freshly deployed public server.
+	SetupCode string
+	// SMTPURL (smtp://user:pass@host:587 or smtps://…:465) enables invite e-mails and password resets.
+	SMTPURL, SMTPFrom string
+	// AllowPrivateWebhooks permits http:// and private/loopback webhook targets.
+	AllowPrivateWebhooks bool
 }
 
 func ConfigFromEnv() Config {
@@ -63,6 +71,11 @@ func ConfigFromEnv() Config {
 		GitHubClientSecret: os.Getenv("ENVX_GITHUB_CLIENT_SECRET"),
 		GitHubURL:          get("ENVX_GITHUB_URL", "https://github.com"),
 		GitHubAPI:          get("ENVX_GITHUB_API", "https://api.github.com"),
+
+		SetupCode:            os.Getenv("ENVX_SETUP_CODE"),
+		SMTPURL:              os.Getenv("ENVX_SMTP_URL"),
+		SMTPFrom:             os.Getenv("ENVX_SMTP_FROM"),
+		AllowPrivateWebhooks: os.Getenv("ENVX_ALLOW_PRIVATE_WEBHOOKS") == "1",
 	}
 }
 
@@ -101,6 +114,7 @@ func Run(cfg Config, ui fs.FS) error {
 		return err
 	}
 	defer a.db.Close()
+	go a.janitor()
 	srv := &http.Server{
 		Addr: cfg.Addr, Handler: h,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
@@ -432,12 +446,13 @@ func (acc *Access) atLeast(role string) bool { return rank[acc.Role] >= rank[rol
 type Env struct {
 	ID, Slug, Name, ReadRole, WriteRole string
 	Position                            int
+	Approval                            bool // writes need a second person
 }
 
 func (a *App) envFor(projID, slug string) (*Env, error) {
 	var e Env
-	err := a.db.QueryRow(`SELECT id,slug,name,read_role,write_role,position FROM environments WHERE project_id=? AND slug=?`, projID, slug).
-		Scan(&e.ID, &e.Slug, &e.Name, &e.ReadRole, &e.WriteRole, &e.Position)
+	err := a.db.QueryRow(`SELECT id,slug,name,read_role,write_role,position,approval FROM environments WHERE project_id=? AND slug=?`, projID, slug).
+		Scan(&e.ID, &e.Slug, &e.Name, &e.ReadRole, &e.WriteRole, &e.Position, &e.Approval)
 	if err != nil {
 		return nil, errf(404, "environment %q not found", slug)
 	}
@@ -489,6 +504,13 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("POST /api/auth/cli/start", a.api(false, a.handleCLIStart))
 	mux.HandleFunc("POST /api/auth/cli/poll", a.api(false, a.handleCLIPoll))
 	mux.HandleFunc("POST /api/auth/cli/approve", a.api(true, a.handleCLIApprove))
+	mux.HandleFunc("POST /api/auth/forgot", a.api(false, a.handleForgot))
+	mux.HandleFunc("POST /api/auth/reset", a.api(false, a.handleReset))
+	mux.HandleFunc("GET /api/me/sessions", a.api(true, a.handleSessions))
+	mux.HandleFunc("DELETE /api/me/sessions/{id}", a.api(true, a.handleSessionDelete))
+	mux.HandleFunc("POST /api/me/2fa/setup", a.api(true, a.handle2FASetup))
+	mux.HandleFunc("POST /api/me/2fa/enable", a.api(true, a.handle2FAEnable))
+	mux.HandleFunc("POST /api/me/2fa/disable", a.api(true, a.handle2FADisable))
 	mux.HandleFunc("GET /api/invites/{token}", a.api(false, a.handleInviteInfo))
 	mux.HandleFunc("POST /api/invites/{token}/accept", a.api(true, a.handleInviteAccept))
 
@@ -523,6 +545,15 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("GET "+pp+"/{proj}/tokens", a.api(true, a.handleTokenList))
 	mux.HandleFunc("POST "+pp+"/{proj}/tokens", a.api(true, a.handleTokenCreate))
 	mux.HandleFunc("DELETE "+pp+"/{proj}/tokens/{id}", a.api(true, a.handleTokenDelete))
+
+	// change requests & webhooks
+	mux.HandleFunc("GET "+pp+"/{proj}/changes", a.api(true, a.handleChangeList))
+	mux.HandleFunc("GET "+pp+"/{proj}/changes/{id}", a.api(true, a.handleChangeGet))
+	mux.HandleFunc("POST "+pp+"/{proj}/changes/{id}/{verb}", a.api(true, a.handleChangeReview))
+	mux.HandleFunc("GET "+pp+"/{proj}/webhooks", a.api(true, a.handleWebhookList))
+	mux.HandleFunc("POST "+pp+"/{proj}/webhooks", a.api(true, a.handleWebhookCreate))
+	mux.HandleFunc("POST "+pp+"/{proj}/webhooks/{id}/test", a.api(true, a.handleWebhookTest))
+	mux.HandleFunc("DELETE "+pp+"/{proj}/webhooks/{id}", a.api(true, a.handleWebhookDelete))
 
 	// secrets
 	mux.HandleFunc("GET "+pp+"/{proj}/secrets", a.api(true, a.handleSecretsList))

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"os/exec"
@@ -186,4 +188,30 @@ func cmdGitHub(args []string) {
 	default:
 		fail("unknown github command %q", sub)
 	}
+}
+
+// githubEnv renders the $GITHUB_ENV file format and masks every value in the job log (masks go to stderr,
+// which the runner also reads). The delimiter is random so a value can't inject extra variables.
+func githubEnv(m map[string]string) string {
+	esc := strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
+	rnd := make([]byte, 16)
+	rand.Read(rnd)
+	delim := "envx_" + hex.EncodeToString(rnd)
+	var b strings.Builder
+	for k, v := range m {
+		if strings.HasPrefix(k, "GITHUB_") || strings.HasPrefix(k, "RUNNER_") || k == "NODE_OPTIONS" {
+			fmt.Fprintf(os.Stderr, "envx: skipping %s (reserved by GitHub)\n", k)
+			continue
+		}
+		if len(v) > 3 { // masking "1" or "on" would garble the whole log
+			fmt.Fprintf(os.Stderr, "::add-mask::%s\n", esc.Replace(v))
+			for _, line := range strings.Split(v, "\n") {
+				if strings.Contains(v, "\n") && len(line) > 3 {
+					fmt.Fprintf(os.Stderr, "::add-mask::%s\n", esc.Replace(line))
+				}
+			}
+		}
+		fmt.Fprintf(&b, "%s<<%s\n%s\n%s\n", k, delim, v, delim)
+	}
+	return b.String()
 }

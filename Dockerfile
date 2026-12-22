@@ -4,12 +4,15 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/envx . \
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/brittytino/envx/internal/brand.Version=${VERSION}" -o /out/envx . \
  && mkdir -p /out/data
 
 # Final image: just the static binary (~15 MB). No shell, no package manager.
 FROM scratch
 COPY --from=build /out/envx /envx
+# needed for HTTPS to GitHub, webhooks and SMTP
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build --chown=65532:65532 /out/data /data
 USER 65532:65532
 ENV ENVX_DATA_DIR=/data ENVX_ADDR=:8080
