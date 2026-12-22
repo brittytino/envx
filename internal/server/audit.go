@@ -35,7 +35,7 @@ func (a *App) seal(prev string, e *event) string {
 
 // Looking at variables happens far more often than changing them, so those events form their own chain and can be
 // kept for a shorter time.
-var readActions = map[string]bool{"secrets.pull": true, "secrets.view": true, "secrets.history": true, "change.view": true}
+var readActions = map[string]bool{"secrets.pull": true, "secrets.view": true, "secrets.history": true, "change.view": true, "trust.use": true}
 
 // audit records an event. Values are never part of it.
 func (a *App) audit(p *Principal, orgID, projID, action, target, detail string) error {

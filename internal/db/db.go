@@ -366,7 +366,8 @@ CREATE TABLE trusts(
   service_id TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
-  last_used INTEGER NOT NULL DEFAULT 0
+  last_used INTEGER NOT NULL DEFAULT 0,
+  provider TEXT NOT NULL DEFAULT ''                                 -- github | gitlab | custom
 );
 CREATE INDEX idx_trusts_project ON trusts(project_id);
 

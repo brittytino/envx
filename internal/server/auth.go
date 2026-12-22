@@ -65,7 +65,7 @@ func (a *App) handleConfig(w http.ResponseWriter, r *http.Request, p *Principal)
 	writeJSON(w, 200, map[string]any{
 		"name": brand.Name, "version": brand.Version,
 		"first_run": a.userCount() == 0, "signup": a.signupMode(),
-		"github": a.githubEnabled(), "email": a.emailEnabled(),
+		"github": a.githubEnabled(), "sso": a.ssoPublic(), "email": a.emailEnabled(),
 		"setup_code": a.userCount() == 0 && a.cfg.SetupCode != "",
 	})
 	return nil

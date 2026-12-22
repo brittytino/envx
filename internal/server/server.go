@@ -112,6 +112,7 @@ type App struct {
 	cliAuth cliAuthStore // pending browser-approved CLI logins
 	otp     otpStore     // signed in with GitHub, still owes a two-factor code
 	links   linkStore    // connecting an outside account to a signed-in person
+	fed     federation   // identity providers for single sign-on and keyless CI
 	sync    syncState    // GitHub sync coordination
 
 	ctx     context.Context
