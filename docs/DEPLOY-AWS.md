@@ -17,6 +17,8 @@ One CloudFormation stack, [`deploy/aws/envx.yaml`](../deploy/aws/envx.yaml). It 
 
 Rough cost: a t4g.micro, 20 GB of disk, one public IPv4 address and two secrets, about **$12-14 per month**. Check the AWS calculator for your region.
 
+**One server is enough, and envx is built for exactly one.** Limited to a single processor core on a test machine, it answered about 1,000 pulls of 100 variables per second and stayed under 60 MB of memory. Don't start a second one beside it: the database is a file on this server's disk. If the server is down, apps that already run keep their values; only new `envx run` and `envx pull` calls wait for it.
+
 ## Deploy from your browser
 
 1. Sign in to the AWS console, pick your region at the top right, and open **CloudShell** (the terminal icon, or <https://console.aws.amazon.com/cloudshell/home>).
@@ -73,7 +75,7 @@ Special characters in the SMTP password must be URL-encoded (`+` → `%2B`, `/` 
 | On the server | |
 |---|---|
 | `sudo envx-update` | Re-read settings, pull the latest image, restart. Data is untouched; a few seconds of downtime. |
-| `sudo envx-update ghcr.io/brittytino/envx:v0.3.0` | Same, with a specific version |
+| `sudo envx-update ghcr.io/brittytino/envx:v0.3.1` | Same, with a specific version |
 | `sudo envx-admin status` | Is everything all right |
 | `sudo envx-admin reset-password a@b.com` | Rescue a locked-out user (also turns off their 2FA) |
 | `sudo docker logs envx` · `sudo docker logs caddy` | Logs |

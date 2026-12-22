@@ -19,5 +19,6 @@ main() {
   mkdir -p "$dir"; chmod 755 "$tmp/$file"; mv "$tmp/$file" "$dir/envx"
   echo "Installed $("$dir/envx" version) in $dir"
   case ":$PATH:" in *":$dir:"*) ;; *) echo "Add it to your PATH:  export PATH=\"$dir:\$PATH\"";; esac
+  echo "Next, sign in:  envx login"
 }
 main

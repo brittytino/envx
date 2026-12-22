@@ -22,7 +22,7 @@ envx run -- npm run dev        # variables are injected; nothing is written to d
 - **Monorepo-native.** One repo → many services. Shared variables apply everywhere; each service overrides what it needs. `cd apps/api && envx run -- …` picks the right service automatically.
 - **Private repos just work.** Secrets never live in git. The only file you commit is `.envx.json` (server, org, project, service paths — no secrets). envx never reads your code.
 - **Safe by default.** AES-256-GCM encryption, per-environment access (developers can't read main), version history with rollback, audit log, scoped read-only tokens for CI.
-- **GitHub-native.** Sign in with GitHub, `envx login --web` from any terminal, and sync variables into **GitHub Actions secrets** (repos or environments, private repos included) — see [docs/GITHUB.md](docs/GITHUB.md).
+- **GitHub-native.** Sign in with GitHub, `envx login` with one click, and sync variables into **GitHub Actions secrets** (repos or environments, private repos included) — see [docs/GITHUB.md](docs/GITHUB.md).
 - **Safe changes.** Turn on approval for main: any member can propose a change, and an admin says yes. Get Slack/Discord/webhook notifications, and roll back any variable.
 - **`${REFERENCES}`** between variables: `DATABASE_URL=postgres://${DB_USER}@${DB_HOST}/app`. Write `$${X}` for a literal `${X}`.
 - **Leak scanner.** `envx scan --history` finds your *real* secret values in the repo and its git history.
@@ -88,7 +88,7 @@ irm https://raw.githubusercontent.com/brittytino/envx/main/site/install.ps1 | ie
 Both check the download's checksum. Or take a file from [Releases](https://github.com/brittytino/envx/releases).
 
 ```bash
-envx login                          # email + password, once per machine
+envx login                          # opens your browser, one click, once per machine
 envx init --create --scan           # creates the project; finds every .env* (even in sub-folders) and uploads it
 git add .envx.json && git commit    # safe: no secrets inside
 envx run -- npm run dev
@@ -111,7 +111,7 @@ envx run -- npm run dev
 | `envx invite teammate@co.com --role member` | Invite link for an organization |
 | `envx scan [--history]` | Find real secret values committed to this repo (exit code 1 if any) |
 | `envx changes [show \| approve \| reject <id>]` | Review changes to environments that need approval |
-| `envx login --web` | Sign in through the browser (works with GitHub accounts) |
+| `envx login` | Sign in: your browser opens, you say yes. Over SSH it shows a short code instead |
 | `envx github connect \| add \| sync \| status` | Sync variables to GitHub Actions secrets |
 | `envx personal set KEY=VAL` | Your own value in dev, for you alone |
 | `envx access request -e main --reason …` | Ask for a locked environment for a while |
@@ -144,7 +144,7 @@ my-repo/
 ### GitHub: login & Actions secrets
 
 ```bash
-envx login --web                         # approve in the browser (GitHub or password) — no password typed in the terminal
+envx login                               # approve in the browser (password, GitHub or single sign-on)
 envx github connect acme/shop            # fine-grained token with "Secrets: read & write" on that one repo
 envx github add -e main -s api --prefix API_    # api's main variables → repo secrets API_*
 envx github sync                         # or leave auto-sync on: every change is pushed within seconds

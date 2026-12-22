@@ -40,21 +40,24 @@ GitHub Enterprise Server: also set `ENVX_GITHUB_URL=https://ghe.example.com` and
 | New person, server is `open` mode | Account is created. |
 | Very first user on a fresh server | Becomes the administrator. |
 
-If the account has two-factor in envx, its code is asked after GitHub as well. Accounts made through GitHub have no password. To use the CLI, run `envx login --web`.
+If the account has two-factor in envx, its code is asked after GitHub as well. Accounts made through GitHub have no password. To use the CLI, run `envx login`.
 
-### `envx login --web`
+### `envx login`
 
-Works for everyone (GitHub or password accounts), and is the easiest way to log in on a new machine:
+Works for everyone, with a password, GitHub or single sign-on:
 
 ```
-$ envx login --web
-Open this page and sign in (GitHub or password):
+$ envx login
+Signing in to https://env.example.com
 
-  https://env.example.com/#/cli
-
-Then type this code there:  FK7K-R6BW
+Your browser opens. Say yes there, and you are signed in.
 ```
-Your browser opens; type the code, check the computer it names, and say yes. If you signed in to the web app more than 15 minutes ago, it asks you to sign in once more, because a terminal stays signed in for a long time. Typing the code yourself stops someone from tricking you into approving *their* terminal.
+
+The answer goes straight back to the computer the browser runs on. So if somebody sends you *their* sign-in link and you say yes, they get nothing.
+
+Over SSH there is no browser. envx then shows a short code, which you type at `https://env.example.com/#/cli` on any computer or phone. Only type a code that your own terminal shows.
+
+If you signed in to the web app more than 15 minutes ago, it asks you to sign in once more, because a terminal stays signed in for a long time.
 
 ---
 

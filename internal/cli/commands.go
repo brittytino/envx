@@ -38,8 +38,8 @@ var commands []command
 func init() {
 	commands = []command{
 		{"Getting started", "login", "", "sign in to a server, once per computer",
-			"Asks for your email and password. Leave the email empty, or add --web, to approve in the browser (GitHub, single sign-on).\nWithout a terminal the password is read from standard input.",
-			"envx login --web --server https://env.example.com", cmdLogin, nil},
+			"Opens your browser. Say yes there, and this terminal is signed in. It works with a password, GitHub and single sign-on.\nOver SSH it shows a short code instead, which you type on any computer or phone.\nTo do without a browser, add --email. Without a terminal, the password is then read from standard input.",
+			"envx login --server https://env.example.com", cmdLogin, nil},
 		{"Getting started", "logout", "", "sign out on this computer", "", "envx logout", cmdLogout, nil},
 		{"Getting started", "whoami", "", "who you are, and in which organizations", "", "envx whoami", cmdWhoami, nil},
 		{"Getting started", "init", "", "link this folder to a project (writes .envx.json, which is safe to commit)",

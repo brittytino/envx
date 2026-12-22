@@ -184,3 +184,46 @@ func TestApprovalAndChangeAreOne(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+// Somebody who sends their own sign-in link to a colleague gets nothing, even if the colleague says yes.
+func TestAClickOnlySignsInTheComputerItHappensOn(t *testing.T) {
+	c := newTeam(t)
+	web := asBrowser(c.tc, c.member)
+	poll := func(want int, st map[string]any, grant string) map[string]any {
+		t.Helper()
+		return c.expect(want, "", "POST", "/api/auth/cli/poll", map[string]any{"code": st["code"], "grant": grant})
+	}
+	start := func() map[string]any {
+		return c.expect(200, "", "POST", "/api/auth/cli/start", map[string]any{"device": "laptop", "port": 45678})
+	}
+	st := start()
+	if i := c.expect(200, web, "GET", "/api/auth/cli/info?login="+st["login"].(string), nil); i["device"] != "laptop" {
+		t.Fatal(i)
+	}
+	next := c.expect(200, web, "POST", "/api/auth/cli/approve", map[string]any{"login": st["login"]})["next"].(string)
+	grant, ok := strings.CutPrefix(next, "http://127.0.0.1:45678/done?grant=")
+	if !ok || len(grant) < 40 {
+		t.Fatal(next)
+	}
+	poll(202, st, "") // whoever started it still knows nothing
+	poll(202, st, "guess")
+	c.expect(404, web, "POST", "/api/auth/cli/approve", map[string]any{"login": st["login"]})
+	c.export(200, poll(200, st, grant)["token"].(string), "dev")
+	poll(410, st, grant)
+
+	// the code still works for the same terminal, from another computer
+	st = start()
+	if r := c.expect(200, web, "POST", "/api/auth/cli/approve", map[string]any{"user_code": st["user_code"]}); r["next"] != nil {
+		t.Fatal(r)
+	}
+	poll(200, st, "")
+
+	// without a port there is no link
+	for _, port := range []int{0, 80, -1, 70000} {
+		st = c.expect(200, "", "POST", "/api/auth/cli/start", map[string]any{"port": port})
+		if st["login"] != "" {
+			t.Fatal(port, st)
+		}
+	}
+	c.expect(404, web, "POST", "/api/auth/cli/approve", map[string]any{"login": ""})
+}

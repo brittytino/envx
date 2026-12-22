@@ -1,12 +1,17 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -14,7 +19,7 @@ func cmdLogin(args []string) {
 	c := newCommon()
 	var email, password, token, otp string
 	var web bool
-	c.opt(&web, "web", "", "approve in the browser (GitHub, single sign-on, or password)")
+	c.opt(&web, "web", "", "sign in through the browser; this is the default")
 	c.opt(&email, "email", "address", "your email address")
 	c.opt(&password, "password", "text", "your password; better leave this out and type it when asked")
 	c.opt(&otp, "otp", "code", "two-factor code")
@@ -35,8 +40,10 @@ func cmdLogin(args []string) {
 	uc.mayReceive(t, "your sign-in")
 	fmt.Fprintf(os.Stderr, "Signing in to %s\n", t.url)
 	if token == "" && !web && email == "" && password == "" {
-		email = prompt("Email (leave empty to use the browser): ", "add --email <address> and send the password on standard input, or set ENVX_TOKEN instead of signing in")
-		web = email == ""
+		if !isTTY() { // a script would wait for a browser that nobody looks at
+			fail("add --web to sign in through the browser, or --email <address> and send the password on standard input. In CI, set ENVX_TOKEN instead")
+		}
+		web = true
 	}
 	if token == "" && web {
 		token = webLogin(t.url)
@@ -98,43 +105,113 @@ func cmdLogout(args []string) {
 	fmt.Printf("Signed out of %s\n", t.url)
 }
 
-// webLogin lets somebody approve this terminal in a browser where they are signed in.
+// webLogin lets somebody approve this terminal in a browser. On their own computer one click is enough: the browser
+// brings the answer to a port that only this computer can reach. Anywhere else they type a short code.
 func webLogin(srv string) string {
 	cl := newClient(srv, "")
 	host, _ := os.Hostname()
 	var st struct {
 		Code     string
+		Login    string
 		UserCode string `json:"user_code"`
 		URL      string
 		Interval int
 		Expires  int `json:"expires_in"`
 	}
-	check(cl.do("POST", "/api/auth/cli/start", map[string]string{"device": host}, &st))
+	body := map[string]any{"device": host}
+	var ln net.Listener
+	if hasBrowser() {
+		var err error
+		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err == nil {
+			defer ln.Close()
+			body["port"] = ln.Addr().(*net.TCPAddr).Port
+		}
+	}
+	check(cl.do("POST", "/api/auth/cli/start", body, &st))
 	page := srv + "/#/cli"
 	if sameServer(srv, st.URL) {
 		page = clean(st.URL)
 	} else if st.URL != "" {
 		note("the server calls itself %s, which is not the address you gave. If the page below doesn't work, sign in with that one: --server <address>", clean(st.URL))
 	}
-	fmt.Fprintf(os.Stderr, "\nOpen this page and sign in:\n\n  %s\n\nThen type this code there:  %s\n\nWaiting ...\n", page, clean(st.UserCode))
-	openBrowser(srv, page)
+
+	var mu sync.Mutex // the browser's answer and the loop below ask with the same code, which works once
+	got := make(chan string, 1)
+	ask := func(grant string) (string, error) {
+		var out struct{ Token string }
+		err := cl.do("POST", "/api/auth/cli/poll", map[string]string{"code": st.Code, "grant": grant}, &out)
+		return out.Token, err
+	}
+	if ln != nil && st.Login != "" && url.QueryEscape(st.Login) == st.Login {
+		hs := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			grant := r.URL.Query().Get("grant")
+			if r.Method != "GET" || r.URL.Path != "/done" || grant == "" {
+				http.NotFound(w, r)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			tok, err := ask(grant)
+			if err != nil || tok == "" {
+				http.Error(w, "This didn't come from the page that envx opened. Go back to your terminal.", 403)
+				return
+			}
+			got <- tok
+			http.Redirect(w, r, page+"?done=1", http.StatusFound)
+		})}
+		go hs.Serve(ln)
+		defer func() { // let the browser have its answer first
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			hs.Shutdown(ctx)
+		}()
+		link := page + "?login=" + st.Login
+		fmt.Fprintf(os.Stderr, "\nYour browser opens. Say yes there, and you are signed in.\n\nIt didn't open? Use this link on this computer:\n  %s\n\nOn another computer, open %s and type  %s\n\nWaiting ...\n", link, page, clean(st.UserCode))
+		openBrowser(srv, link)
+	} else {
+		fmt.Fprintf(os.Stderr, "\nOpen this page, on any computer or phone:\n\n  %s\n\nThen type this code there:  %s\n\nWaiting ...\n", page, clean(st.UserCode))
+		openBrowser(srv, page)
+	}
+
 	every := time.Duration(min(max(st.Interval, 1), 30)) * time.Second
 	if st.Expires <= 0 {
 		st.Expires = 600
 	}
+	nap := pause
 	for left := time.Duration(st.Expires) * time.Second; left > 0; left -= every {
-		pause(every)
-		var out struct{ Token string }
-		err := cl.do("POST", "/api/auth/cli/poll", map[string]string{"code": st.Code}, &out)
+		tick := make(chan struct{})
+		go func() { nap(every); close(tick) }()
+		select {
+		case tok := <-got:
+			return tok
+		case <-tick:
+		}
+		mu.Lock()
+		select {
+		case tok := <-got:
+			mu.Unlock()
+			return tok
+		default:
+		}
+		tok, err := ask("")
+		mu.Unlock()
 		if err != nil && status(err) != 0 && status(err) < 500 { // a short interruption is no reason to give up
 			fail("%v", err)
 		}
-		if out.Token != "" {
-			return out.Token
+		if tok != "" {
+			return tok
 		}
 	}
-	fail("nobody approved this in time. Start again: envx login --web")
+	fail("nobody approved this in time. Start again: envx login")
 	return ""
+}
+
+// hasBrowser guesses whether a browser on this very computer can show a page to the person typing.
+var hasBrowser = func() bool {
+	if os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_TTY") != "" || os.Getenv("CODESPACES") != "" {
+		return false
+	}
+	return runtime.GOOS != "linux" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("WSL_DISTRO_NAME") != ""
 }
 
 // openBrowser opens a page of the server, and nothing else: the address may come from outside.

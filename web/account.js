@@ -74,20 +74,26 @@ async function pageSignup(inviteToken, query) {
     }, h('span', null, 'Already have an account? ', linkTo('/login', 'Sign in')), otherWays(() => (code ? code.value.trim() : inviteToken))));
 }
 
-// ---------- approve a terminal login (envx login --web) ----------
+// ---------- approve a terminal login (envx login) ----------
+// ?login= comes from the link that the terminal opened on this computer: one click. Otherwise people type the code.
 async function pageCliApprove(query) {
-  const code = (query.get('code') || '').toUpperCase();
+  const code = (query.get('code') || '').toUpperCase(), login = query.get('login') || '';
   const show = (...x) => mount(layout(null, h('div', { class: 'blank' }, ...x)));
-  if (!code) {
+  const done = () => show(h('h1', null, 'You’re signed in'), h('p', null, 'Your terminal is ready. You can close this page.'), h('a', { class: 'btn', href: '#/' }, 'Open envx'));
+  if (query.get('done')) return done();
+  if (!code && !login) {
     const c = h('input', { class: 'mono code', placeholder: 'ABCD-1234', autocomplete: 'off', autocapitalize: 'characters', maxlength: 9 });
     return show(h('h1', null, 'Sign in a terminal'), h('p', null, 'Type the code that your terminal shows.'), h('form', { onsubmit: (e) => { e.preventDefault(); go('/cli?code=' + enc(c.value.trim())); } }, field('Code', c), h('button', { type: 'submit', class: 'primary' }, 'Continue')));
   }
-  let d; try { d = await api('GET', '/auth/cli/info?code=' + enc(code)); } catch (e) { return show(h('h1', null, 'That code doesn’t work'), h('p', null, e.message + '. Codes work for a few minutes.'), linkBtn('/cli', 'Type another code')); }
+  let d; try { d = await api('GET', '/auth/cli/info?' + (login ? 'login=' + enc(login) : 'code=' + enc(code))); } catch (e) {
+    return login ? show(h('h1', null, 'This link has run out'), h('p', null, 'It works once, for ten minutes. Run envx login again.'), h('a', { class: 'btn', href: '#/' }, 'Open envx'))
+      : show(h('h1', null, 'That code doesn’t work'), h('p', null, e.message + '. Codes work for a few minutes.'), linkBtn('/cli', 'Type another code'));
+  }
   const approve = async () => {
-    try { await api('POST', '/auth/cli/approve', { user_code: code }); } catch (e) { if (e.why !== 'session_old') throw e; return show(h('h1', null, 'Please sign in once more'), h('p', null, 'A terminal stays signed in for a long time, so envx wants to be sure it is you. You come back here right after.'), btn('Sign in again', () => signOut(location.hash), 'primary')); }
-    show(h('h1', null, 'Done'), h('p', null, 'Go back to your terminal. It is signed in.'), h('a', { class: 'btn', href: '#/' }, 'Open envx'));
+    let r; try { r = await api('POST', '/auth/cli/approve', login ? { login } : { user_code: code }); } catch (e) { if (e.why !== 'session_old') throw e; return show(h('h1', null, 'Please sign in once more'), h('p', null, 'A terminal stays signed in for a long time, so envx wants to be sure it is you. You come back here right after.'), btn('Sign in again', () => signOut(location.hash), 'primary')); }
+    if (r.next) location.href = r.next; else done(); // the terminal answers on this computer and sends the browser back here
   };
-  show(h('h1', null, 'Sign in this terminal?'), h('p', null, 'It gets the same access as you, ', h('b', null, S.me.user.email), '. Only go on if you started this yourself and your terminal shows the same code.'), h('pre', { class: 'code' }, code),
+  show(h('h1', null, 'Sign in this terminal?'), h('p', null, 'It gets the same access as you, ', h('b', null, S.me.user.email), login ? '. Only go on if you just ran envx login yourself.' : '. Only go on if you started this yourself and your terminal shows the same code.'), login ? null : h('pre', { class: 'code' }, code),
     h('dl', { class: 'facts' }, h('div', null, h('dt', null, 'Computer'), h('dd', null, d.device)), h('div', null, h('dt', null, 'Address'), h('dd', null, d.ip, d.ip === d.your_ip ? h('span', { class: 'muted small block' }, 'the same as yours') : h('span', { class: 'warned small' }, icon('warn'), `not yours (${d.your_ip})`))), h('div', null, h('dt', null, 'Started'), h('dd', null, when(d.started)))),
     h('div', { class: 'row' }, btn('Yes, sign it in', approve, 'primary'), h('a', { class: 'btn', href: '#/' }, 'No, cancel')));
 }
@@ -125,6 +131,6 @@ async function pageAccount() {
     section(ids.has_password ? 'Password' : 'Set a password', ids.has_password ? null : 'You sign in with another account. A password is a second way in.', null, h('form', { class: 'narrowform', onsubmit: async (e) => { e.preventDefault(); try { await api('POST', '/me/password', { current: cur.value, new: nw.value }); toast('Saved. Your other devices are signed out.'); again(); } catch (x) { fail(x); } } },
       h('input', { type: 'email', autocomplete: 'username', value: S.me.user.email, hidden: true }), ids.has_password ? field('Current password', cur) : null, field('New password', nw), h('button', { type: 'submit' }, 'Save password'))),
     section('Signed-in devices', null, null, devices),
-    section('Terminal', 'Install the envx command, run this, and approve it in your browser.', null, command(`envx login --web --server ${location.origin}`), h('p', { class: 'small' }, linkTo('/cli', 'Type a code by hand')))));
+    section('Terminal', 'Install the envx command, run this, and approve it in your browser.', null, command(`envx login --server ${location.origin}`), h('p', { class: 'small' }, linkTo('/cli', 'Type a code by hand')))));
   drawDevices().catch(fail);
 }

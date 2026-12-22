@@ -111,7 +111,7 @@ Cost: roughly the price of a t4g.micro plus 8 GB EBS (single-digit USD per month
 Server, SQLite, encryption, auth, orgs/roles/invites, projects/services/environments, variables with history + rollback, service tokens, audit log, drift matrix, full CLI, monorepo support, web UI (mobile-first PWA), Dockerfile, AWS stack, docs, CI.
 
 **Phase 2 — GitHub & CI**
-- ✅ GitHub OAuth login (optional), `envx login --web` browser approval
+- ✅ GitHub OAuth login (optional), `envx login` with one click in the browser
 - ✅ Sync variables → GitHub Actions secrets (repo or environment, prefix, auto-sync) via sealed box; private repos work through a fine-grained token
 - ✅ GitHub Action (`uses: brittytino/envx`): installs the CLI, exports masked variables to the job
 - GitHub App instead of a personal token (no per-user token to rotate)

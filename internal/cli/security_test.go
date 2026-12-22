@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -112,7 +113,7 @@ func TestTwoFactorAndReasons(t *testing.T) {
 	r := w.runIn("", pw+"\n", "login", "--email", "owner@x.io")
 	has(t, r.err, "--otp <code>")
 	export := "GET /api/orgs/team/projects/shop/secrets/export"
-	for why, want := range map[string]string{"need_2fa": "/#/account", "need_sso": "envx login --web", "session_old": "envx login", "ip": "VPN"} {
+	for why, want := range map[string]string{"need_2fa": "/#/account", "need_sso": "envx login", "session_old": "envx login", "ip": "VPN"} {
 		w.answer(export, 403, `{"error":"Team wants something.","why":"`+why+`"}`)
 		has(t, w.bad("Team wants something.", "get", "K").err, want)
 	}
@@ -144,6 +145,8 @@ func TestWebLogin(t *testing.T) {
 	oldOpen, oldPause := openBrowser, pause
 	defer func() { openBrowser, pause = oldOpen, oldPause }()
 	openBrowser = func(_, page string) bool { asked = append(asked, page); return true }
+	defer func(old func() bool) { hasBrowser = old }(hasBrowser)
+	hasBrowser = func() bool { return false }
 	pause = func(time.Duration) {}
 	if tok := webLogin(ts.URL); tok != "envxc_1" || len(asked) != 1 || asked[0] != page {
 		t.Fatal(tok, asked)
@@ -388,5 +391,55 @@ func TestKeylessCI(t *testing.T) {
 	w.env = []string{"CI=true", "ENVX_SERVER=" + w.ts.URL, "ENVX_PROJECT=../x"}
 	if r := w.runIn("", "", "export"); r.code == 0 || !strings.Contains(r.err, "organization/project") {
 		t.Fatal(r)
+	}
+}
+
+// On somebody's own computer one click is enough, and what they click only works for the terminal on that computer.
+func TestLoginWithOneClick(t *testing.T) {
+	w := newWorld(t)
+	resp, err := http.Post(w.ts.URL+"/api/auth/login", "application/json", strings.NewReader(`{"email":"owner@x.io","password":"`+pw+`"}`))
+	if err != nil || len(resp.Cookies()) == 0 {
+		t.Fatal(err, resp)
+	}
+	resp.Body.Close()
+	web := resp.Cookies()[0].Value // signed in in the browser
+	oldOpen, oldPause, oldHas := openBrowser, pause, hasBrowser
+	defer func() { openBrowser, pause, hasBrowser = oldOpen, oldPause, oldHas }()
+	hasBrowser = func() bool { return true }
+	pause = func(time.Duration) { time.Sleep(20 * time.Millisecond) }
+	failed := make(chan string, 1)
+	openBrowser = func(_, page string) bool {
+		go func() {
+			_, id, ok := strings.Cut(page, "/#/cli?login=")
+			if !ok {
+				failed <- "opened " + page
+				return
+			}
+			next := w.api(web, "POST", "/api/auth/cli/approve", map[string]any{"login": id})["next"].(string)
+			hc := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			for _, bad := range []string{"wrong", ""} { // any page can send a browser there
+				r, err := hc.Get(next[:strings.Index(next, "grant=")] + "grant=" + bad)
+				if err != nil || r.StatusCode < 400 {
+					failed <- fmt.Sprint("accepted a made-up answer: ", err)
+					return
+				}
+				r.Body.Close()
+			}
+			r, err := hc.Get(next)
+			if err != nil || r.StatusCode != 302 || r.Header.Get("Location") != w.ts.URL+"/#/cli?done=1" {
+				failed <- fmt.Sprint("no way back to the page: ", err, r)
+				return
+			}
+			r.Body.Close()
+			failed <- ""
+		}()
+		return true
+	}
+	tok := webLogin(w.ts.URL)
+	if e := <-failed; e != "" {
+		t.Fatal(e)
+	}
+	if me := w.api(tok, "GET", "/api/me", nil); me["user"].(map[string]any)["email"] != "owner@x.io" {
+		t.Fatal(me)
 	}
 }

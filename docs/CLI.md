@@ -27,16 +27,16 @@ A token or password is only sent to a server you named yourself (`--server`, `EN
 
 ### `envx login`
 
-Sign in to a server, once per computer. Asks for your email and password. Leave the email empty, or add --web, to approve in the browser (GitHub, single sign-on). Without a terminal the password is read from standard input.
+Sign in to a server, once per computer. Opens your browser. Say yes there, and this terminal is signed in. It works with a password, GitHub and single sign-on. Over SSH it shows a short code instead, which you type on any computer or phone. To do without a browser, add --email. Without a terminal, the password is then read from standard input.
 
-- `--web` approve in the browser (GitHub, single sign-on, or password)
+- `--web` sign in through the browser; this is the default
 - `--email <address>` your email address
 - `--password <text>` your password; better leave this out and type it when asked
 - `--otp <code>` two-factor code
 - `--token <token>` save this token instead of signing in
 
 ```bash
-envx login --web --server https://env.example.com
+envx login --server https://env.example.com
 ```
 
 ### `envx logout`

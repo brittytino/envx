@@ -106,7 +106,7 @@ async function pageSettings(org, proj, meta) {
 
   // ---- your repo
   const pf = JSON.stringify({ server: location.origin, org, project: proj, services: Object.fromEntries(meta.services.filter((s) => s.path).map((s) => [s.name, s.path])) }, null, 2);
-  const setup = card('Use it in your repo', null, command(`envx login --web --server ${location.origin}\ncd your-repo\nenvx init --org ${org} --project ${proj}\nenvx run -- npm run dev`),
+  const setup = card('Use it in your repo', null, command(`envx login --server ${location.origin}\ncd your-repo\nenvx init --org ${org} --project ${proj}\nenvx run -- npm run dev`),
     h('details', null, h('summary', null, 'The file that belongs in git'), h('p', { class: 'muted small' }, '.envx.json says which project this is. It has no secrets.'), command(pf)));
 
   // ---- safety

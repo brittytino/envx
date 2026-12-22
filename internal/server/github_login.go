@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"fmt"
 	"log"
 	"net/http"
 	"net/url"
@@ -246,10 +247,11 @@ func (a *App) isDisabled(uid string) bool {
 	return d
 }
 
-// ---------- browser-approved CLI login ("envx login --web") ----------
+// ---------- browser-approved CLI login ("envx login") ----------
 //
-// The terminal shows a short code, the user types it in the browser, sees which computer is asking, and only then
-// does the terminal receive a token. The code is never part of a link: a link could come from somebody else.
+// On somebody's own computer the terminal opens a link, and one click there is enough: the answer goes to 127.0.0.1, so
+// a link that somebody else sent signs nobody in. Over SSH the terminal shows a short code to type in the browser.
+// That code is never part of a link, because it opens the login wherever it was started.
 
 type cliLogin struct {
 	userCode string
@@ -259,6 +261,11 @@ type cliLogin struct {
 	device   string
 	ip       string
 	started  int64
+	// One click instead of a typed code: the terminal listens on its own computer, and only what the approving browser
+	// brings there (the grant) opens the login. Whoever talks somebody else into clicking gets nothing.
+	id    string
+	port  int
+	grant string
 }
 
 type cliAuthStore struct {
@@ -296,10 +303,16 @@ func (a *App) handleCLIStart(w http.ResponseWriter, r *http.Request, p *Principa
 	if !a.rl.allow("cli-start:"+ipKey(p.IP), 20, 10*time.Minute) {
 		return errf(429, "too many attempts, try again later")
 	}
-	var in struct{ Device string }
+	var in struct {
+		Device string
+		Port   int // where the terminal listens on 127.0.0.1, 0 if it doesn't
+	}
 	readJSON(r, &in)
 	l := &cliLogin{userCode: newUserCode(), expires: time.Now().Add(10 * time.Minute), device: clip(in.Device, 64), ip: p.IP, started: now()}
 	secret := randToken(32)
+	if in.Port >= 1024 && in.Port <= 65535 {
+		l.id, l.port = randToken(16), in.Port
+	}
 	a.cliAuth.mu.Lock()
 	a.cliAuth.gc()
 	if len(a.cliAuth.m) >= 5000 {
@@ -309,14 +322,14 @@ func (a *App) handleCLIStart(w http.ResponseWriter, r *http.Request, p *Principa
 	a.cliAuth.m[secret] = l
 	a.cliAuth.mu.Unlock()
 	writeJSON(w, 200, map[string]any{
-		"code": secret, "user_code": l.userCode, "interval": 2, "expires_in": 600,
+		"login": l.id, "code": secret, "user_code": l.userCode, "interval": 2, "expires_in": 600,
 		"url": a.baseURL(r) + "/#/cli",
 	})
 	return nil
 }
 
 func (a *App) handleCLIPoll(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	var in struct{ Code string }
+	var in struct{ Code, Grant string }
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
@@ -325,9 +338,9 @@ func (a *App) handleCLIPoll(w http.ResponseWriter, r *http.Request, p *Principal
 	l := a.cliAuth.m[in.Code]
 	if l == nil || time.Now().After(l.expires) {
 		delete(a.cliAuth.m, in.Code)
-		return errf(410, "login request expired — run `envx login --web` again")
+		return errf(410, "login request expired — run `envx login` again")
 	}
-	if !l.approved {
+	if !l.approved || subtle.ConstantTimeCompare([]byte(l.grant), []byte(in.Grant)) != 1 {
 		writeJSON(w, 202, map[string]string{"status": "pending"})
 		return nil
 	}
@@ -336,7 +349,7 @@ func (a *App) handleCLIPoll(w http.ResponseWriter, r *http.Request, p *Principal
 	return nil
 }
 
-// GET /api/auth/cli/info?code= tells which terminal is asking, before anyone approves it.
+// GET /api/auth/cli/info?code= or ?login= tells which terminal is asking, before anyone approves it.
 func (a *App) handleCLIInfo(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	if err := browserOnly(p); err != nil {
 		return err
@@ -346,7 +359,7 @@ func (a *App) handleCLIInfo(w http.ResponseWriter, r *http.Request, p *Principal
 	}
 	a.cliAuth.mu.Lock()
 	defer a.cliAuth.mu.Unlock()
-	l := a.cliAuth.find(r.URL.Query().Get("code"))
+	l := a.cliAuth.find(r.URL.Query().Get("code"), r.URL.Query().Get("login"))
 	if l == nil {
 		return errf(404, "code not found or expired — check the code in your terminal")
 	}
@@ -354,8 +367,17 @@ func (a *App) handleCLIInfo(w http.ResponseWriter, r *http.Request, p *Principal
 	return nil
 }
 
-func (s *cliAuthStore) find(code string) *cliLogin {
+// find looks for a login by the code somebody typed, or by the id in the link that their own terminal opened.
+func (s *cliAuthStore) find(code, id string) *cliLogin {
 	s.gc()
+	if id != "" {
+		for _, l := range s.m {
+			if !l.approved && l.id != "" && subtle.ConstantTimeCompare([]byte(l.id), []byte(id)) == 1 {
+				return l
+			}
+		}
+		return nil
+	}
 	code = strings.ToUpper(strings.TrimSpace(code))
 	if len(code) == 8 { // typed without the dash
 		code = code[:4] + "-" + code[4:]
@@ -376,6 +398,7 @@ func (a *App) handleCLIApprove(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	var in struct {
 		UserCode string `json:"user_code"`
+		Login    string
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -385,7 +408,7 @@ func (a *App) handleCLIApprove(w http.ResponseWriter, r *http.Request, p *Princi
 	}
 	a.cliAuth.mu.Lock()
 	defer a.cliAuth.mu.Unlock()
-	l := a.cliAuth.find(in.UserCode)
+	l := a.cliAuth.find(in.UserCode, in.Login)
 	if l == nil {
 		return errf(404, "code not found or expired — check the code in your terminal")
 	}
@@ -396,7 +419,12 @@ func (a *App) handleCLIApprove(w http.ResponseWriter, r *http.Request, p *Princi
 		return err
 	}
 	l.token, l.approved = tok, true
+	out := map[string]any{"ok": true}
+	if in.Login != "" {
+		l.grant = randToken(32)
+		out["next"] = fmt.Sprintf("http://127.0.0.1:%d/done?grant=%s", l.port, l.grant)
+	}
 	a.auditUser(p, p.User, "cli.login", name, "approved in the browser for "+l.ip)
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	writeJSON(w, 200, out)
 	return nil
 }

@@ -105,7 +105,7 @@ func (c *client) explain(e *apiError) *apiError {
 	case e.Why == "need_2fa":
 		e.hint = "Turn it on at " + c.base + "/#/account, then sign in again: envx login"
 	case e.Why == "need_sso":
-		e.hint = "Run: envx login --web, and choose single sign-on in the browser"
+		e.hint = "Run: envx login, and choose single sign-on in the browser"
 	case e.Why == "session_old" && !strings.Contains(e.Msg, "envx login"):
 		e.hint = login
 	case e.Why == "ip":

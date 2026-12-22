@@ -79,7 +79,7 @@ async function pageProject(org, proj, tab, query) {
       step('1', 'Bring your .env', h('p', { class: 'muted' }, canWrite ? 'Drop the file here, or paste it. Nothing is stored in git.' : 'A teammate with write access adds the first variables.'),
         canWrite ? h('div', { class: 'row' }, h('button', { type: 'button', class: 'primary', onclick: () => importModal() }, icon('paste'), 'Add a .env file'), h('button', { type: 'button', onclick: () => editModal(null) }, 'Type one in')) : null),
       step('2', 'Connect your repo', h('p', { class: 'muted' }, 'In the folder of your project. This adds one small file without secrets, which you commit.'),
-        command(`envx login --web --server ${location.origin}\nenvx init --org ${org} --project ${proj}`),
+        command(`envx login --server ${location.origin}\nenvx init --org ${org} --project ${proj}`),
         h('p', { class: 'small' }, h('a', { href: 'https://github.com/brittytino/envx#quick-start-your-repo', target: '_blank', rel: 'noopener' }, 'Install the envx command'), ' first if you don’t have it.')),
       step('3', 'Start your app with it', command('envx run -- npm run dev'), h('p', { class: 'muted small' }, 'Any command works, in any language.')),
       meta.org.personal || !isOrgAdmin(org) ? null : step('4', 'Invite the team', h('p', { class: 'muted' }, 'They get the same values the moment they join.'), linkBtn(`/o/${org}/admin/people`, 'People', 'people')));

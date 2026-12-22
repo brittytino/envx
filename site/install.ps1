@@ -22,4 +22,5 @@
   if (($path -split ';') -notcontains $dir) { [Environment]::SetEnvironmentVariable('Path', (@($path, $dir) | Where-Object { $_ }) -join ';', 'User') }
   if (($env:Path -split ';') -notcontains $dir) { $env:Path = "$env:Path;$dir" }
   Write-Host "Installed $(& $exe version) in $dir"
+  Write-Host "Next, sign in:  envx login"
 }

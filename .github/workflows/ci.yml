@@ -17,9 +17,6 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: ./scripts/release.sh
-      - uses: actions/setup-node@v5
-        with: { node-version: 22 }
-      - run: node scripts/npm-build.mjs 0.0.0-ci && ./scripts/npm-test.sh
 
   # Build the real image and use it like a customer would, on every push.
   image:
@@ -38,8 +35,11 @@ jobs:
       # the CPU type the AWS stack uses
       - run: docker build --platform linux/arm64 -t envx:arm . && test "$(docker image inspect -f '{{.Architecture}}' envx:arm)" = arm64
 
-  # The one-line installers on the landing page, on the systems people use them on.
+  # The one-line installers on the landing page, on the systems people use them on. They download the latest release, so
+  # when one is being made they wait until its files are there.
   installers:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result != 'failure' }}
     strategy:
       matrix: { os: [ubuntu-latest, macos-latest, windows-latest] }
     runs-on: ${{ matrix.os }}
@@ -84,35 +84,3 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository }}:latest
             ghcr.io/${{ github.repository }}:${{ github.ref_name }}
-
-  # Publishes the CLI to npm. Does nothing until the NPM_TOKEN secret exists (docs/RELEASING.md).
-  npm:
-    needs: release
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write # signed provenance: proves the package was built from this repository
-    env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version: "1.26.x" # the newest one, for its security fixes
-          check-latest: true
-      - uses: actions/setup-node@v5
-        with: { node-version: 22, registry-url: "https://registry.npmjs.org" }
-      - if: env.NODE_AUTH_TOKEN == ''
-        run: echo "::notice::NPM_TOKEN is not set, skipping npm"
-      - if: env.NODE_AUTH_TOKEN != ''
-        env: { VERSION: "${{ github.ref_name }}" }
-        run: |
-          ./scripts/release.sh
-          node scripts/npm-build.mjs "${VERSION#v}"
-          # platform packages first, so the main package never points at something missing
-          for d in dist/npm/envx-* dist/npm/envx; do
-            name=$(node -p "require('./$d/package.json').name")
-            if npm view "$name@${VERSION#v}" version >/dev/null 2>&1; then echo "$name already published"; continue; fi
-            npm publish "./$d" --access public --provenance
-          done

@@ -193,7 +193,7 @@ details p{padding-bottom:22px;max-width:60ch}.faq{margin-top:clamp(40px,5vw,72px
 <section class="paper sec" style="padding-top:0">
   <h2 class="big">Five days every startup has</h2>
   <ol class="days">
-    <li><h3>Someone joins</h3><p>They accept your invite, clone the repo and run two commands. Nobody digs through chat for the latest file.</p><pre>envx login --web
+    <li><h3>Someone joins</h3><p>They accept your invite, clone the repo and run two commands. Nobody digs through chat for the latest file.</p><pre>envx login
 envx run -- npm run dev</pre></li>
     <li><h3>A key is replaced</h3><p>Change it once. Everyone has it the next time they start, and GitHub Actions is updated within seconds.</p><pre>envx set STRIPE_KEY</pre></li>
     <li><h3>One repo, five services</h3><p>Shared values live in one place. Each service overrides only what differs, chosen by the folder you are in.</p><pre>cd apps/api
@@ -425,7 +425,6 @@ document.querySelectorAll('.rise').forEach((e) => io.observe(e));
     cli: [
       ['macOS, Linux', `curl -fsSL ${here}/install.sh | sh`, 'Checks the download first. No admin rights needed.'],
       ['Windows', `irm ${here}/install.ps1 | iex`, 'Paste into PowerShell. No admin rights needed.'],
-      /*npm-off ['npm', 'npm install -D @brittytino/envx', 'Everyone on the project gets the same version.'], npm-off*/
     ],
   };
   for (const box of document.querySelectorAll('[data-tabs]')) {
