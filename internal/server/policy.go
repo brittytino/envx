@@ -148,7 +148,14 @@ func (a *App) handlePolicyPut(w http.ResponseWriter, r *http.Request, p *Princip
 	if o.Personal {
 		return errf(400, "personal workspaces have no team rules")
 	}
-	next := o.Policy
+	before, err := json.Marshal(o.Policy)
+	if err != nil {
+		return err
+	}
+	var next Policy // a copy of its own: reading into o.Policy's lists would change what we compare with
+	if err := json.Unmarshal(before, &next); err != nil {
+		return err
+	}
 	if err := readJSON(r, &next); err != nil {
 		return err
 	}
@@ -183,6 +190,9 @@ func (a *App) handlePolicyPut(w http.ResponseWriter, r *http.Request, p *Princip
 	if role != "owner" && ((o.Policy.MainApproval && !next.MainApproval) || (o.Policy.StrictApproval && !next.StrictApproval) || (next.AuditDays > 0 && (o.Policy.AuditDays == 0 || next.AuditDays < o.Policy.AuditDays)) || next.readDays() < o.Policy.readDays()) {
 		return errf(403, "only an owner can turn off approval for main or shorten how long the audit log is kept")
 	}
+	if role != "owner" && ((next.Emergency && !o.Policy.Emergency) || (next.HistoryDays > 0 && (o.Policy.HistoryDays == 0 || next.HistoryDays < o.Policy.HistoryDays))) {
+		return errf(403, "only an owner can turn on emergency access, or have replaced values forgotten sooner")
+	}
 	if next.SSOOnly && !o.Policy.SSOOnly {
 		if _, err := a.ssoReady(); err != nil {
 			return errf(400, "set up single sign-on on this server first, or nobody could get in")
@@ -195,7 +205,6 @@ func (a *App) handlePolicyPut(w http.ResponseWriter, r *http.Request, p *Princip
 			"need_sso": "sign in with single sign-on yourself first, so you know it works", "session_old": "sign in again first"}[ae.why]
 		return errf(400, "this would lock you out: %s", hint)
 	}
-	before, _ := json.Marshal(o.Policy)
 	after, _ := json.Marshal(next)
 	if _, err := a.db.Exec(`UPDATE orgs SET policy=? WHERE id=?`, string(after), o.ID); err != nil {
 		return err

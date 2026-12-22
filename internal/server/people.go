@@ -97,11 +97,11 @@ func (a *App) memberOf(orgID, uid string) (role string, u User, err error) {
 
 func needOwner(tx *sql.Tx, orgID string) error {
 	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM members WHERE org_id=? AND role='owner'`, orgID).Scan(&n); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM members m JOIN users u ON u.id=m.user_id WHERE m.org_id=? AND m.role='owner' AND u.disabled=0`, orgID).Scan(&n); err != nil {
 		return err
 	}
 	if n == 0 {
-		return errf(400, "an organization needs at least one owner")
+		return errf(400, "an organization needs at least one owner who can sign in")
 	}
 	return nil
 }

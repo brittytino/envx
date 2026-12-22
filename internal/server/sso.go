@@ -444,6 +444,23 @@ func (a *App) syncGroups(p *Principal, cfg *ssoConfig, uid string, cl oidc.Claim
 	})
 }
 
+// dropSSOGroups empties what single sign-on filled once nothing keeps it up to date any more. If it is turned on again,
+// people are back in their groups the next time they sign in.
+func (a *App) dropSSOGroups(p *Principal, old, next *ssoConfig) error {
+	if old.OrgID == "" || (next.Enabled && next.OrgID == old.OrgID && next.GroupsClaim != "" && next.Issuer == old.Issuer) {
+		return nil
+	}
+	const theirs = ` FROM group_members WHERE source='sso' AND group_id IN (SELECT id FROM groups WHERE org_id=?)`
+	var n int
+	if err := a.db.QueryRow(`SELECT COUNT(*)`+theirs, old.OrgID).Scan(&n); err != nil || n == 0 {
+		return err
+	}
+	return a.auditWith(p, old.OrgID, "", "group.sync", "single sign-on", fmt.Sprintf("%d group memberships ended, because single sign-on no longer fills them", n), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DELETE`+theirs, old.OrgID)
+		return err
+	})
+}
+
 // ---------- administration ----------
 
 func (a *App) ssoView(r *http.Request) (map[string]any, error) {
@@ -523,6 +540,9 @@ func (a *App) handleSSOPut(w http.ResponseWriter, r *http.Request, p *Principal)
 		return err
 	}
 	if err := a.setSettingJSON("sso", next); err != nil {
+		return err
+	}
+	if err := a.dropSSOGroups(p, old, next); err != nil {
 		return err
 	}
 	a.auditSSO(p, old, next, "sso.update", ssoDiff(old, next, orgSlug))
@@ -677,6 +697,9 @@ func (a *App) handleSSODelete(w http.ResponseWriter, r *http.Request, p *Princip
 		return errf(409, "single sign-on is set with ENVX_OIDC_ISSUER on the server. Remove the ENVX_OIDC_ settings there to turn it off")
 	}
 	if _, err := a.db.Exec(`DELETE FROM settings WHERE key='sso'`); err != nil {
+		return err
+	}
+	if err := a.dropSSOGroups(p, old, &ssoConfig{}); err != nil {
 		return err
 	}
 	a.auditSSO(p, old, &ssoConfig{}, "sso.delete", "")

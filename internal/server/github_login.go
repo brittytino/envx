@@ -369,7 +369,9 @@ func (s *cliAuthStore) find(code string) *cliLogin {
 }
 
 func (a *App) handleCLIApprove(w http.ResponseWriter, r *http.Request, p *Principal) error {
-	if err := browserOnly(p); err != nil {
+	// A terminal stays signed in for months, so an old browser session must not be enough to start one: it would get
+	// around every rule about signing in again.
+	if err := recentSignIn(p); err != nil {
 		return err
 	}
 	var in struct {

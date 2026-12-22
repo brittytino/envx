@@ -54,7 +54,7 @@ Open this page and sign in (GitHub or password):
 
 Then type this code there:  FK7K-R6BW
 ```
-Your browser opens; type the code, check the computer it names, and say yes. Typing it yourself stops someone from tricking you into approving *their* terminal.
+Your browser opens; type the code, check the computer it names, and say yes. If you signed in to the web app more than 15 minutes ago, it asks you to sign in once more, because a terminal stays signed in for a long time. Typing the code yourself stops someone from tricking you into approving *their* terminal.
 
 ---
 

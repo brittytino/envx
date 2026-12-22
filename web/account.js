@@ -83,9 +83,13 @@ async function pageCliApprove(query) {
     return show(h('h1', null, 'Sign in a terminal'), h('p', null, 'Type the code that your terminal shows.'), h('form', { onsubmit: (e) => { e.preventDefault(); go('/cli?code=' + enc(c.value.trim())); } }, field('Code', c), h('button', { type: 'submit', class: 'primary' }, 'Continue')));
   }
   let d; try { d = await api('GET', '/auth/cli/info?code=' + enc(code)); } catch (e) { return show(h('h1', null, 'That code doesn’t work'), h('p', null, e.message + '. Codes work for a few minutes.'), linkBtn('/cli', 'Type another code')); }
+  const approve = async () => {
+    try { await api('POST', '/auth/cli/approve', { user_code: code }); } catch (e) { if (e.why !== 'session_old') throw e; return show(h('h1', null, 'Please sign in once more'), h('p', null, 'A terminal stays signed in for a long time, so envx wants to be sure it is you. You come back here right after.'), btn('Sign in again', () => signOut(location.hash), 'primary')); }
+    show(h('h1', null, 'Done'), h('p', null, 'Go back to your terminal. It is signed in.'), h('a', { class: 'btn', href: '#/' }, 'Open envx'));
+  };
   show(h('h1', null, 'Sign in this terminal?'), h('p', null, 'It gets the same access as you, ', h('b', null, S.me.user.email), '. Only go on if you started this yourself and your terminal shows the same code.'), h('pre', { class: 'code' }, code),
     h('dl', { class: 'facts' }, h('div', null, h('dt', null, 'Computer'), h('dd', null, d.device)), h('div', null, h('dt', null, 'Address'), h('dd', null, d.ip, d.ip === d.your_ip ? h('span', { class: 'muted small block' }, 'the same as yours') : h('span', { class: 'warned small' }, icon('warn'), `not yours (${d.your_ip})`))), h('div', null, h('dt', null, 'Started'), h('dd', null, when(d.started)))),
-    h('div', { class: 'row' }, btn('Yes, sign it in', async () => { await api('POST', '/auth/cli/approve', { user_code: code }); show(h('h1', null, 'Done'), h('p', null, 'Go back to your terminal. It is signed in.'), h('a', { class: 'btn', href: '#/' }, 'Open envx')); }, 'primary'), h('a', { class: 'btn', href: '#/' }, 'No, cancel')));
+    h('div', { class: 'row' }, btn('Yes, sign it in', approve, 'primary'), h('a', { class: 'btn', href: '#/' }, 'No, cancel')));
 }
 
 // ---------- your account ----------

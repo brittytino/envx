@@ -215,26 +215,19 @@ func (a *App) snapshot(org *Org) ([]*reviewItem, error) {
 		out = append(out, &reviewItem{Kind: "token", subject: t.ID, Label: t.Name, Flags: t.Issues, Access: map[string]any{"project": t.Project, "env": orDefault(t.Env, "any"),
 			"service": orDefault(t.Service, "any"), "owner": t.Owner, "created_at": t.CreatedAt, "last_used": t.LastUsed, "expires_at": t.ExpiresAt}})
 	}
-	rows, err := a.db.Query(`SELECT t.id,t.name,t.subject,t.ref,p.slug,e.slug,COALESCE(s.name,'any'),t.created_by,t.created_at,t.last_used FROM trusts t JOIN projects p ON p.id=t.project_id JOIN environments e ON e.id=t.env_id
-	  LEFT JOIN services s ON s.id=t.service_id WHERE p.org_id=? AND `+live("t")+` ORDER BY t.name`, org.ID)
+	trusts, err := a.trusts(`p.org_id=?`, org.ID)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		it := &reviewItem{Kind: "trust", Flags: []string{}}
-		var subject, ref, proj, env, svc, by string
-		var created, used int64
-		if err := rows.Scan(&it.subject, &it.Label, &subject, &ref, &proj, &env, &svc, &by, &created, &used); err != nil {
-			return nil, err
-		}
-		it.Access = map[string]any{"repo": subject, "ref": orDefault(ref, "any branch"), "project": proj, "env": env, "service": svc, "owner": by, "created_at": created, "last_used": used}
-		if used < n-idleAfter && created < n-14*day {
+	for _, t := range trusts {
+		it := &reviewItem{Kind: "trust", Flags: []string{}, subject: t.ID, Label: t.Name, Access: map[string]any{"repo": t.Repo, "ref": orDefault(t.Ref, "any branch"), "project": t.Project, "env": t.Env,
+			"service": orDefault(t.Service, "any"), "owner": t.CreatedBy, "created_at": t.CreatedAt, "last_used": t.LastUsed}}
+		if t.LastUsed < n-idleAfter && t.CreatedAt < n-14*day {
 			it.Flags = append(it.Flags, "unused")
 		}
 		out = append(out, it)
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // loadReview returns one review of the caller's organization.
@@ -437,13 +430,10 @@ func (a *App) carryOut(p *Principal, org *Org, role string, it *reviewItem) erro
 		return a.revokeToken(p, org.ID, pid, it.subject)
 	case "trust":
 		var pid string
-		if err := a.db.QueryRow(`DELETE FROM trusts WHERE id=? AND project_id IN (SELECT id FROM projects WHERE org_id=?) RETURNING project_id`, it.subject, org.ID).Scan(&pid); err == sql.ErrNoRows {
+		if a.db.QueryRow(`SELECT t.project_id FROM trusts t JOIN projects p ON p.id=t.project_id WHERE t.id=? AND p.org_id=?`, it.subject, org.ID).Scan(&pid) != nil {
 			return errNotFound
-		} else if err != nil {
-			return err
 		}
-		a.audit(p, org.ID, pid, "trust.delete", it.Label, "access review")
-		return nil
+		return a.deleteTrust(p, org.ID, pid, it.subject, "access review")
 	}
 	return errNotFound
 }

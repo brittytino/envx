@@ -52,13 +52,13 @@ type trust struct {
 	Pinned    bool   `json:"pinned"` // the repository has been seen once and is recognized by its number since
 	Project   string `json:"project,omitempty"`
 
-	pin, envID, serviceID string
+	pin, envID, serviceID, host string
 }
 
 // trusts lists what may be used right now: nothing in the trash, no service that is gone.
 func (a *App) trusts(where string, args ...any) ([]*trust, error) {
 	rows, err := a.db.Query(`SELECT t.id,t.name,t.provider,t.issuer,t.subject,t.ref,t.pinned_id,t.env_id,e.slug,t.service_id,CASE WHEN t.service_id=? THEN 'shared' ELSE COALESCE(s.name,'') END,
-	    t.created_by,t.created_at,t.last_used,p.slug
+	    t.created_by,t.created_at,t.last_used,p.slug,t.host
 	  FROM trusts t JOIN projects p ON p.id=t.project_id JOIN environments e ON e.id=t.env_id LEFT JOIN services s ON s.id=t.service_id AND s.deleted_at=0
 	  WHERE p.deleted_at=0 AND e.deleted_at=0 AND (t.service_id IN ('',?) OR s.id IS NOT NULL) AND `+where+` ORDER BY p.slug,t.created_at,t.rowid`, append([]any{sharedOnly, sharedOnly}, args...)...)
 	if err != nil {
@@ -68,7 +68,7 @@ func (a *App) trusts(where string, args ...any) ([]*trust, error) {
 	out := []*trust{}
 	for rows.Next() {
 		t := &trust{}
-		if err := rows.Scan(&t.ID, &t.Name, &t.Provider, &t.Issuer, &t.Repo, &t.Ref, &t.pin, &t.envID, &t.Env, &t.serviceID, &t.Service, &t.CreatedBy, &t.CreatedAt, &t.LastUsed, &t.Project); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Provider, &t.Issuer, &t.Repo, &t.Ref, &t.pin, &t.envID, &t.Env, &t.serviceID, &t.Service, &t.CreatedBy, &t.CreatedAt, &t.LastUsed, &t.Project, &t.host); err != nil {
 			return nil, unavailable(err)
 		}
 		t.Pinned = t.pin != ""
@@ -149,13 +149,10 @@ func (a *App) handleTrustCreate(w http.ResponseWriter, r *http.Request, p *Princ
 		}
 		t.Issuer = prov.Issuer
 	}
-	if err := a.rememberHost(r); err != nil {
-		return err
-	}
 	t.ID, t.Name = newID(), orDefault(clip(in.Name, 80), clip(t.Repo, 80))
-	res, err := a.db.Exec(`INSERT INTO trusts(id,project_id,name,issuer,subject,ref,env_id,service_id,created_by,created_at,provider)
-	  SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM trusts WHERE project_id=? AND issuer=? AND subject=? COLLATE NOCASE AND ref=? AND env_id=? AND service_id=?)`,
-		t.ID, acc.Proj.ID, t.Name, t.Issuer, t.Repo, t.Ref, e.ID, svcID, p.User.Email, now(), t.Provider, acc.Proj.ID, t.Issuer, t.Repo, t.Ref, e.ID, svcID)
+	res, err := a.db.Exec(`INSERT INTO trusts(id,project_id,name,issuer,subject,ref,env_id,service_id,created_by,created_at,provider,host)
+	  SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM trusts WHERE project_id=? AND issuer=? AND subject=? COLLATE NOCASE AND ref=? AND env_id=? AND service_id=?)`,
+		t.ID, acc.Proj.ID, t.Name, t.Issuer, t.Repo, t.Ref, e.ID, svcID, p.User.Email, now(), t.Provider, r.Host, acc.Proj.ID, t.Issuer, t.Repo, t.Ref, e.ID, svcID)
 	if err != nil {
 		return err
 	}
@@ -176,26 +173,33 @@ func (a *App) handleTrustDelete(w http.ResponseWriter, r *http.Request, p *Princ
 	if err != nil {
 		return err
 	}
-	id := r.PathValue("id")
+	if err := a.deleteTrust(p, acc.Org.ID, acc.Proj.ID, r.PathValue("id"), ""); err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+	return nil
+}
+
+// deleteTrust also ends the jobs that got in through it and are still running.
+func (a *App) deleteTrust(p *Principal, orgID, projID, id, why string) error {
 	tx, err := a.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var name, env string
-	if err := tx.QueryRow(`DELETE FROM trusts WHERE id=? AND project_id=? RETURNING name,COALESCE((SELECT slug FROM environments WHERE id=env_id),'')`, id, acc.Proj.ID).Scan(&name, &env); err == sql.ErrNoRows {
+	if err := tx.QueryRow(`DELETE FROM trusts WHERE id=? AND project_id=? RETURNING name,COALESCE((SELECT slug FROM environments WHERE id=env_id),'')`, id, projID).Scan(&name, &env); err == sql.ErrNoRows {
 		return errNotFound
 	} else if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM tokens WHERE method='oidc' AND created_by=?`, trustActor(id)); err != nil { // jobs that are running now, too
+	if _, err := tx.Exec(`DELETE FROM tokens WHERE method='oidc' AND created_by=?`, trustActor(id)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	a.audit(p, acc.Org.ID, acc.Proj.ID, "trust.delete", name, "env="+env)
-	writeJSON(w, 200, map[string]bool{"ok": true})
+	a.audit(p, orgID, projID, "trust.delete", name, strings.TrimSpace("env="+env+" "+why))
 	return nil
 }
 
@@ -391,43 +395,46 @@ func (t *trust) isRepo(j *job) bool {
 // ---------- audience ----------
 
 // Without ENVX_PUBLIC_URL a server doesn't know its own name, and believing the Host header of the exchange would let
-// another service replay the tokens it receives. So the names count that admins used when they set up a trust.
-const hostSetting = "ci_hosts"
-
-func (a *App) rememberHost(r *http.Request) error {
-	if a.cfg.PublicURL != "" {
-		return nil
-	}
-	var hosts []string
-	if _, err := a.settingJSON(hostSetting, &hosts); err != nil {
-		return err
-	}
-	if slices.Contains(hosts, r.Host) {
-		return nil
-	}
-	if hosts = append(hosts, r.Host); len(hosts) > 10 {
-		hosts = hosts[1:]
-	}
-	return a.setSettingJSON(hostSetting, hosts)
+// another service replay the tokens it receives. So every trust remembers the name its admin used when setting it up,
+// and only that name counts for it. One organization can't add names for another.
+func audiencesOf(host string) []string {
+	return []string{"https://" + host, "http://" + host, "https://" + host + "/", "http://" + host + "/"} // a proxy in front may add the https
 }
 
-func (a *App) audiences() ([]string, error) {
-	bases := []string{a.cfg.PublicURL}
-	if a.cfg.PublicURL == "" {
-		bases = nil
-		var hosts []string
-		if _, err := a.settingJSON(hostSetting, &hosts); err != nil {
+// audiences lists every name a token of this issuer may have been made for. Without ENVX_PUBLIC_URL that is only the
+// first check; forThisServer then compares with the trust itself.
+func (a *App) audiences(issuer string) ([]string, error) {
+	if a.cfg.PublicURL != "" {
+		return []string{a.cfg.PublicURL, a.cfg.PublicURL + "/"}, nil
+	}
+	rows, err := a.db.Query(`SELECT DISTINCT host FROM trusts WHERE issuer=? AND host<>''`, issuer)
+	if err != nil {
+		return nil, unavailable(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
 			return nil, unavailable(err)
 		}
-		for _, h := range hosts {
-			bases = append(bases, "https://"+h, "http://"+h) // a proxy in front may add the https
-		}
+		out = append(out, audiencesOf(h)...)
 	}
-	out := bases
-	for _, b := range bases {
-		out = append(out, b+"/")
+	if err := rows.Err(); err != nil {
+		return nil, unavailable(err)
 	}
 	return out, nil
+}
+
+// forThisServer leaves out trusts that were set up under another name than the token was made for.
+func (a *App) forThisServer(list []*trust, c oidc.Claims) []*trust {
+	if a.cfg.PublicURL != "" {
+		return list
+	}
+	aud := c.Strings("aud")
+	return slices.DeleteFunc(list, func(t *trust) bool {
+		return !slices.ContainsFunc(audiencesOf(t.host), func(x string) bool { return slices.Contains(aud, x) })
+	})
 }
 
 // ---------- the exchange ----------
@@ -454,7 +461,7 @@ func (a *App) handleCIExchange(w http.ResponseWriter, r *http.Request, p *Princi
 	if err != nil {
 		return err
 	}
-	t, j, err := a.pickTrust(p, org, pr, list, &in, claims)
+	t, j, err := a.pickTrust(p, org, pr, a.forThisServer(list, claims), &in, claims)
 	if err != nil {
 		return err
 	}
@@ -479,7 +486,7 @@ func (a *App) checkCIToken(r *http.Request, raw string) (oidc.Claims, error) {
 			return nil, errf(401, "no project on this server accepts tokens from %s. Add the repository to a project first", orDefault(clip(iss, 200), "an unnamed issuer"))
 		}
 	}
-	want, err := a.audiences()
+	want, err := a.audiences(iss)
 	if err != nil {
 		return nil, err
 	}

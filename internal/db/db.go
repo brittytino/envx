@@ -380,7 +380,8 @@ CREATE TABLE trusts(
   created_by TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   last_used INTEGER NOT NULL DEFAULT 0,
-  provider TEXT NOT NULL DEFAULT ''                                 -- github | gitlab | custom
+  provider TEXT NOT NULL DEFAULT '',                                -- github | gitlab | custom
+  host TEXT NOT NULL DEFAULT ''                                     -- the name this server had when it was set up
 );
 CREATE INDEX idx_trusts_project ON trusts(project_id);
 

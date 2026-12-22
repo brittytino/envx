@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -345,11 +346,14 @@ func (a *App) handleChangeGet(w http.ResponseWriter, r *http.Request, p *Princip
 			}
 		}
 		out["current"], out["also_deletes"], out["stale"] = cur, gone, append([]string{}, q.staleKeys...)
-		if err := a.auditUse(p, q.sc, "change.view", "view", q.ch.summary()); err != nil {
-			return err
-		}
+	}
+	if q.canRead && !q.trimmed { // values are only handed out when the log says so, and count as seen
+		err = a.auditUse(p, q.sc, "change.view", "view", q.ch.summary())
 	} else {
-		a.audit(p, q.sc.acc.Org.ID, q.sc.acc.Proj.ID, "change.view", scopeLabel(q.sc), q.ch.summary())
+		err = a.audit(p, q.sc.acc.Org.ID, q.sc.acc.Proj.ID, "change.view", scopeLabel(q.sc), q.ch.summary())
+	}
+	if err != nil {
+		return err
 	}
 	writeJSON(w, 200, out)
 	return nil
@@ -409,13 +413,16 @@ func (a *App) handleChangeReview(w http.ResponseWriter, r *http.Request, p *Prin
 			return &apiErr{code: 409, why: "stale", msg: strings.Join(q.staleKeys, ", ") + " changed after this was requested. Approving would overwrite the newer value"}
 		}
 	}
-	// claim it first so two reviewers can't both act
-	res, err := a.db.Exec(`UPDATE change_requests SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=? AND status='pending'`, status, p.User.Email, now(), in.Note, q.id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errf(409, "this change was already reviewed")
+	// Two reviewers can't both act, and an approval and what it changes are saved together or not at all.
+	decide := func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE change_requests SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=? AND status='pending'`, status, p.User.Email, now(), in.Note, q.id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errf(409, "this change was already reviewed")
+		}
+		return nil
 	}
 	tell := func(what string) {
 		if !q.mine {
@@ -423,14 +430,24 @@ func (a *App) handleChangeReview(w http.ResponseWriter, r *http.Request, p *Prin
 		}
 	}
 	if verb == "reject" {
+		tx, err := a.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err := decide(tx); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 		a.audit(p, sc.acc.Org.ID, sc.acc.Proj.ID, "change.reject", scopeLabel(sc), strings.TrimSpace(q.ch.summary()+" "+in.Note))
 		tell("rejected")
 		writeJSON(w, 200, map[string]string{"status": status})
 		return nil
 	}
-	out, err := a.apply(p, sc, "secrets.update", q.ch, q.by)
+	out, err := a.applyWith(p, sc, "secrets.update", q.ch, q.by, decide)
 	if err != nil {
-		a.db.Exec(`UPDATE change_requests SET status='pending',reviewed_by='',reviewed_at=0,review_note='' WHERE id=?`, q.id)
 		return err
 	}
 	a.audit(p, sc.acc.Org.ID, sc.acc.Proj.ID, "change.approve", scopeLabel(sc), "requested by "+q.by)

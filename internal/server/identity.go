@@ -254,7 +254,7 @@ func recentSignIn(p *Principal) error {
 		return errf(403, "do this in the web app")
 	}
 	if p.Tok.CreatedAt < now()-900 {
-		return &apiErr{code: 403, msg: "for your safety, sign out and in again before changing this", why: "session_old"}
+		return &apiErr{code: 403, msg: "for your safety, sign in again before doing this", why: "session_old"}
 	}
 	return nil
 }

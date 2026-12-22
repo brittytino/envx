@@ -3,12 +3,14 @@ package cli
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -333,40 +335,49 @@ func TestKeylessCI(t *testing.T) {
 	owner := w.api("", "POST", "/api/auth/login", map[string]any{"email": "owner@x.io", "password": pw, "client": "cli"})["token"].(string)
 	w.api(owner, "PUT", "/api/orgs/team/projects/shop/secrets", map[string]any{"env": "stage", "service": "", "set": map[string]string{"A": "from-ci"}})
 	tok := w.api(owner, "POST", "/api/orgs/team/projects/shop/tokens", map[string]any{"name": "minted", "env": "stage"})["token"].(string)
+	var mu sync.Mutex
 	var audience string
-	w.fakes["GET /actions/id"] = func(rw http.ResponseWriter, r *http.Request) {
+	w.fake("GET /actions/id", func(rw http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer runner" || r.URL.Query().Get("api-version") != "2.0" {
 			http.Error(rw, "no", 403)
 			return
 		}
+		mu.Lock()
 		audience = r.URL.Query().Get("audience")
+		mu.Unlock()
 		io.WriteString(rw, `{"value":"signed.by.github"}`)
-	}
+	})
 	var asked map[string]string
-	w.fakes["POST /api/auth/oidc"] = func(rw http.ResponseWriter, r *http.Request) {
+	w.fake("POST /api/auth/oidc", func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = nil
 		json.NewDecoder(r.Body).Decode(&asked)
+		mu.Unlock()
 		json.NewEncoder(rw).Encode(map[string]any{"token": tok, "env": "stage"})
-	}
+	})
 	w.home = t.TempDir() // nobody is signed in on a runner
 	github := []string{"CI=true", "GITHUB_ACTIONS=true", "ACTIONS_ID_TOKEN_REQUEST_URL=" + w.ts.URL + "/actions/id?api-version=2.0", "ACTIONS_ID_TOKEN_REQUEST_TOKEN=runner"}
 
+	aud := func() string { mu.Lock(); defer mu.Unlock(); return audience }
+	got := func() map[string]string { mu.Lock(); defer mu.Unlock(); return maps.Clone(asked) }
+
 	w.env = github // the repository names the server, and a pull request could have changed that
-	if r := w.runIn("", "", "export", "-e", "stage"); r.code == 0 || audience != "" || !strings.Contains(r.err, "ENVX_SERVER") {
-		t.Fatal(r, audience)
+	if r := w.runIn("", "", "export", "-e", "stage"); r.code == 0 || aud() != "" || !strings.Contains(r.err, "ENVX_SERVER") {
+		t.Fatal(r, aud())
 	}
 	w.env = append(github, "ENVX_SERVER="+w.ts.URL)
 	if r := w.runIn("apps/api", "", "export", "-e", "stage"); r.code != 0 || !strings.Contains(r.out, "from-ci") {
 		t.Fatal(r)
 	}
-	if audience != w.ts.URL || asked["token"] != "signed.by.github" || asked["project"] != "team/shop" || asked["env"] != "stage" || asked["service"] != "api" {
-		t.Fatal(audience, asked)
+	if aud() != w.ts.URL || got()["token"] != "signed.by.github" || got()["project"] != "team/shop" || got()["env"] != "stage" || got()["service"] != "api" {
+		t.Fatal(aud(), got())
 	}
 	// without a checkout, and with the token in a variable as on GitLab
 	w.env = []string{"CI=true", "ENVX_SERVER=" + w.ts.URL, "ENVX_PROJECT=team/shop", "ENVX_OIDC_TOKEN=signed.by.gitlab"}
 	linked := w.repo
 	w.repo = t.TempDir()
-	if r := w.runIn("", "", "ci-token", "-e", "stage"); r.code != 0 || strings.TrimSpace(r.out) != tok || asked["token"] != "signed.by.gitlab" {
-		t.Fatal(r, asked)
+	if r := w.runIn("", "", "ci-token", "-e", "stage"); r.code != 0 || strings.TrimSpace(r.out) != tok || got()["token"] != "signed.by.gitlab" {
+		t.Fatal(r, got())
 	}
 	w.repo = linked
 	// the job may not ask for one: say what to add

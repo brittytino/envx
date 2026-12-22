@@ -45,7 +45,6 @@ type ssoVisit struct {
 	iss              string
 	claims           map[string]any
 	raw              string
-	authorizeScope   string
 	authorizeRequest url.Values
 }
 
@@ -402,6 +401,20 @@ func TestSSOGroups(t *testing.T) {
 	c.out("has not confirmed", &ssoVisit{claims: map[string]any{"sub": "u-thin", "email_verified": true}})
 	c.idp.UserInfo(map[string]any{"sub": "u-thin", "email": "thin@corp.io", "email_verified": true})
 	c.in(map[string]any{"sub": "u-thin"})
+	// once single sign-on stops filling a group, nobody stays in it because of that
+	c.idp.UserInfo(nil)
+	c.in(ada("groups", "eng-backend"))
+	if g := groups(); g != "Backend:sso Friends:manual" {
+		t.Fatal(g)
+	}
+	c.set(200, map[string]any{"name": "Okta 2"}) // a harmless change keeps them
+	if g := groups(); g != "Backend:sso Friends:manual" {
+		t.Fatal(g)
+	}
+	c.expect(200, c.root, "DELETE", "/api/admin/sso", nil)
+	if g := groups(); g != "Friends:manual" {
+		t.Fatal(g)
+	}
 }
 
 func TestSSOSettings(t *testing.T) {

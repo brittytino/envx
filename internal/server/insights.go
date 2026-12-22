@@ -335,17 +335,17 @@ func (a *App) sharedWithMain(org *Org) ([]string, error) {
 		dek := deks[pid]
 		if dek == nil {
 			if dek, err = a.v.UnwrapDEK(wrapped); err != nil {
-				return nil, err
+				continue // damaged; the server's own checks report it, and the rest of the page is still true
 			}
 			deks[pid] = dek
 		}
 		v1, err := vault.Open(dek, x, aad(pid, main, svc, key))
 		if err != nil {
-			return nil, err
+			continue
 		}
 		v2, err := vault.Open(dek, y, aad(pid, other, svc, key))
 		if err != nil {
-			return nil, err
+			continue
 		}
 		if len(v1) < 6 || strings.Contains(string(v1), "${") || subtle.ConstantTimeCompare(v1, v2) != 1 {
 			continue

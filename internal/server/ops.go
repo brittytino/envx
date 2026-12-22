@@ -419,7 +419,7 @@ func keptTokens(tx *sql.Tx, uid string) (n int, err error) {
 // onlyOwnerOf lists the organizations that nobody else owns.
 func onlyOwnerOf(tx *sql.Tx, uid string) ([]string, error) {
 	rows, err := tx.Query(`SELECT o.slug FROM members m JOIN orgs o ON o.id=m.org_id WHERE m.user_id=? AND m.role='owner' AND o.personal=0
-	  AND NOT EXISTS(SELECT 1 FROM members x WHERE x.org_id=o.id AND x.role='owner' AND x.user_id<>m.user_id) ORDER BY o.slug`, uid)
+	  AND NOT EXISTS(SELECT 1 FROM members x JOIN users y ON y.id=x.user_id WHERE x.org_id=o.id AND x.role='owner' AND x.user_id<>m.user_id AND y.disabled=0) ORDER BY o.slug`, uid)
 	if err != nil {
 		return nil, err
 	}

@@ -23,7 +23,7 @@ Everything here is in the **Console** of your organization in the web app. Admin
 - **Groups** give a team access to a project at once. With single sign-on they can fill themselves from your provider's groups.
 - **A project can be limited** to the people and groups that were added to it (project → Settings → Who can open it).
 - **Each environment** has its own rule for reading and for changing.
-- **Temporary access:** somebody asks for a locked environment, says why, and gets it for a few hours. It ends by itself. *Emergency access* (off by default) works without waiting, and tells every admin.
+- **Temporary access:** somebody asks for a locked environment, says why, and gets it for a few hours. It ends by itself. *Emergency access* (off until an owner turns it on) works without waiting, and tells every admin.
 - **Who can open what** shows the real result of all this for each person, and downloads as CSV.
 
 ## When somebody leaves
@@ -45,7 +45,7 @@ Console → People → the person → **Remove**. They are signed out everywhere
 | Main always needs a second person | In every project. The second person can be required to be independent of the author |
 | Tokens must expire | The longest a new token may last |
 | Remind about old values | Shows up in *Values to replace* |
-| Forget replaced values | Deletes old versions after a while |
+| Forget replaced values | Deletes old versions after a while. Only an owner can shorten it |
 | Keep changes / keep reads | How long the activity log goes back |
 
 ## Records
@@ -83,6 +83,8 @@ steps:
 ```
 
 The job gets a token that lasts 15 minutes and reads only what you allowed. Always name a branch for main: otherwise everybody who can push a branch can read it.
+
+Set `ENVX_PUBLIC_URL` on the server for this. Without it, a job has to use the same server address the admin used when allowing the repository.
 
 On GitLab, ask for an ID token whose audience is your envx address:
 

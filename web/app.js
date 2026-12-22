@@ -25,7 +25,7 @@ async function route() {
     if (!seg.length) {
       const next = sessionStorage.getItem('envx.next');
       if (next) { sessionStorage.removeItem('envx.next'); return go(next); }
-      const last = localStorage.getItem('envx.org'), o = S.me.orgs.find((x) => x.slug === last) || S.me.orgs[0];
+      const last = localStorage.getItem('envx.org'), o = S.me.orgs.find((x) => x.slug === last) || S.me.orgs.find((x) => !x.personal) || S.me.orgs[0]; // a new colleague starts with the company
       return o ? go('/o/' + o.slug) : go('/account');
     }
     if (seg[0] === 'account') return await pageAccount(query);

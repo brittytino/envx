@@ -42,7 +42,7 @@ var masterSealed = []sealed{
 
 // recrypt passes every value of one column through fn and stores the result. fn gets the row's key columns.
 func recrypt(tx *sql.Tx, s sealed, where string, args []any, fn func(k []string, old []byte) ([]byte, error)) (int, error) {
-	rows, err := tx.Query(fmt.Sprintf(`SELECT %s FROM %s WHERE %s IS NOT NULL AND %s`, strings.Join(s.keys, ","), s.table, s.col, where), args...)
+	rows, err := tx.Query(fmt.Sprintf(`SELECT %s FROM %s WHERE length(%s)>0 AND %s`, strings.Join(s.keys, ","), s.table, s.col, where), args...)
 	if err != nil {
 		return 0, err
 	}

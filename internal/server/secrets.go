@@ -227,6 +227,11 @@ func validateChange(set map[string]string, del []string) error {
 
 // apply writes a change and its audit event in one transaction: there is never one without the other.
 func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor string) (*changeResult, error) {
+	return a.applyWith(p, sc, action, ch, actor, nil)
+}
+
+// applyWith runs first in the same transaction, before anything is changed.
+func (a *App) applyWith(p *Principal, sc *scopeCtx, action string, ch change, actor string, first func(*sql.Tx) error) (*changeResult, error) {
 	set, del, replace, skipExisting := ch.Set, ch.Delete, ch.Replace, ch.SkipExisting
 	if err := validateChange(set, del); err != nil {
 		return nil, err
@@ -247,6 +252,11 @@ func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor 
 	defer tx.Rollback()
 	if err := lockScope(tx, sc); err != nil {
 		return nil, err
+	}
+	if first != nil {
+		if err := first(tx); err != nil {
+			return nil, err
+		}
 	}
 	pid, eid, sid, at := sc.acc.Proj.ID, sc.env.ID, sc.svcID, now() // one moment for the whole change, so it can be found again
 	res := &changeResult{Created: []string{}, Updated: []string{}, Deleted: []string{}}
