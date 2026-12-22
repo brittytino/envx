@@ -60,7 +60,7 @@ func (a *App) trusts(where string, args ...any) ([]*trust, error) {
 	rows, err := a.db.Query(`SELECT t.id,t.name,t.provider,t.issuer,t.subject,t.ref,t.pinned_id,t.env_id,e.slug,t.service_id,CASE WHEN t.service_id=? THEN 'shared' ELSE COALESCE(s.name,'') END,
 	    t.created_by,t.created_at,t.last_used,p.slug
 	  FROM trusts t JOIN projects p ON p.id=t.project_id JOIN environments e ON e.id=t.env_id LEFT JOIN services s ON s.id=t.service_id AND s.deleted_at=0
-	  WHERE p.deleted_at=0 AND e.deleted_at=0 AND (t.service_id IN ('',?) OR s.id IS NOT NULL) AND `+where+` ORDER BY p.slug,t.created_at,t.id`, append([]any{sharedOnly, sharedOnly}, args...)...)
+	  WHERE p.deleted_at=0 AND e.deleted_at=0 AND (t.service_id IN ('',?) OR s.id IS NOT NULL) AND `+where+` ORDER BY p.slug,t.created_at,t.rowid`, append([]any{sharedOnly, sharedOnly}, args...)...)
 	if err != nil {
 		return nil, unavailable(err)
 	}

@@ -99,7 +99,7 @@ func TestHistory(t *testing.T) {
 	has(t, w.ok("history", "K"), "v4", "delete")
 	w.ok("rollback", "K", "3")
 	w.bad("never set", "history", "NOPE")
-	w.bad("version not found", "rollback", "K", "99")
+	w.bad("any more", "rollback", "K", "99")
 	w.bad("a version is a number", "rollback", "K", "x")
 }
 

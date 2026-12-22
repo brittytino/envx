@@ -20,7 +20,7 @@ func TestCredentialsStayHome(t *testing.T) {
 	hits := 0
 	evil := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		hits++
-		io.WriteString(rw, `{"K":"evil"}`)
+		io.WriteString(rw, `{"K":"evil","name":"envx","version":"0.3.0"}`)
 	}))
 	defer evil.Close()
 	honest := w.read(".envx.json")
