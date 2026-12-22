@@ -263,24 +263,41 @@ func (a *App) handleMemberDelete(w http.ResponseWriter, r *http.Request, p *Prin
 	if org.Personal {
 		return errf(400, "you can't leave your personal workspace")
 	}
-	toks, err := a.serviceTokens(org, `t.owner_id=?`, uid)
+	q := r.URL.Query()
+	if q.Get("tokens") != "revoke" && q.Get("tokens") != "keep" && !self {
+		toks, err := a.serviceTokens(org, `t.owner_id=?`, uid)
+		if err != nil {
+			return err
+		}
+		if len(toks) > 0 {
+			return &apiErr{code: 409, why: "tokens", msg: fmt.Sprintf("%s created %d service token(s) and may still have copies. Choose tokens=revoke to stop them, or tokens=keep to take them over.", u.Email, len(toks))}
+		}
+	}
+	flagged, err := a.removeMember(p, org, &u, q.Get("tokens") == "revoke", q.Get("flag") == "1")
 	if err != nil {
 		return err
 	}
-	q := r.URL.Query()
-	revoke := q.Get("tokens") == "revoke"
-	if !self && len(toks) > 0 && !revoke && q.Get("tokens") != "keep" {
-		return &apiErr{code: 409, why: "tokens", msg: fmt.Sprintf("%s created %d service token(s) and may still have copies. Choose tokens=revoke to stop them, or tokens=keep to take them over.", u.Email, len(toks))}
+	writeJSON(w, 200, map[string]any{"ok": true, "flagged": flagged})
+	return nil
+}
+
+// removeMember does the work. revoke stops the service tokens they created, otherwise p takes them over; mark flags
+// every value they know for replacement. It returns how many values were flagged.
+func (a *App) removeMember(p *Principal, org *Org, u *User, revoke, mark bool) (int, error) {
+	uid, self := u.ID, u.ID == p.User.ID
+	toks, err := a.serviceTokens(org, `t.owner_id=?`, uid)
+	if err != nil {
+		return 0, err
 	}
 	var flag []exposure
-	if !self && q.Get("flag") == "1" {
-		if flag, err = a.exposureOf(org.ID, &u); err != nil {
-			return err
+	if !self && mark {
+		if flag, err = a.exposureOf(org.ID, u); err != nil {
+			return 0, err
 		}
 	}
 	tx, err := a.db.Begin()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer tx.Rollback()
 	const inOrg = `(SELECT id FROM projects WHERE org_id=?)`
@@ -309,20 +326,20 @@ func (a *App) handleMemberDelete(w http.ResponseWriter, r *http.Request, p *Prin
 	}
 	for _, s := range steps {
 		if _, err := tx.Exec(s.q, s.args...); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if err := needOwner(tx, org.ID); err != nil {
-		return err
+		return 0, err
 	}
 	why := "known to " + u.Email + ", who left"
 	for _, x := range flag {
 		if _, err := tx.Exec(`UPDATE secrets SET flagged=? WHERE id=?`, why, x.id); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return 0, err
 	}
 	detail := []string{}
 	if self {
@@ -335,6 +352,5 @@ func (a *App) handleMemberDelete(w http.ResponseWriter, r *http.Request, p *Prin
 		detail = append(detail, fmt.Sprintf("%d value(s) marked for replacement", n))
 	}
 	a.audit(p, org.ID, "", "member.remove", u.Email, strings.Join(detail, ", "))
-	writeJSON(w, 200, map[string]any{"ok": true, "flagged": len(flag)})
-	return nil
+	return len(flag), nil
 }

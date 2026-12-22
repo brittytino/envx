@@ -201,6 +201,7 @@ type Principal struct {
 	User      *User  // nil for service tokens
 	Tok       *Token // the token used
 	ViaCookie bool
+	System    bool // envx itself, for example a reminder
 	IP        string
 }
 
@@ -217,6 +218,9 @@ type Token struct {
 }
 
 func (p *Principal) Actor() string {
+	if p.System {
+		return "envx"
+	}
 	if p.User != nil {
 		return p.User.Email
 	}

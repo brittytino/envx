@@ -397,7 +397,7 @@ CREATE TABLE reviews(
 CREATE TABLE review_items(
   id TEXT PRIMARY KEY,
   review_id TEXT NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,                                               -- member | token | trust
+  kind TEXT NOT NULL,                                               -- member | invite | token | trust
   subject_id TEXT NOT NULL,
   label TEXT NOT NULL,
   access TEXT NOT NULL,                                             -- JSON snapshot
@@ -405,7 +405,8 @@ CREATE TABLE review_items(
   decision TEXT NOT NULL DEFAULT '',                                -- '' | keep | remove
   note TEXT NOT NULL DEFAULT '',
   decided_by TEXT NOT NULL DEFAULT '',
-  decided_at INTEGER NOT NULL DEFAULT 0
+  decided_at INTEGER NOT NULL DEFAULT 0,
+  outcome TEXT NOT NULL DEFAULT ''                                  -- what finishing the review did
 );
 CREATE INDEX idx_review_items ON review_items(review_id);
 

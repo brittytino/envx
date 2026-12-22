@@ -21,7 +21,7 @@ var alertActions = map[string]string{
 	"access.request": "asked for access to %t (%d)", "access.approve": "approved access to %t (%d)", "access.emergency": "opened %t with emergency access (%d)",
 	"project.access": "changed who can open %t (%d)", "change.request": "wants to change %t: %d", "service.delete": "moved the service %t to the trash", "env.access": "changed the access rules of %t (%d)", "env.delete": "moved the environment %t to the trash", "project.delete": "moved the project %t to the trash",
 	"trash.purge": "deleted %t for good", "secrets.restore": "restored %t (%d)", "audit.export": "exported the audit log", "user.2fa.disable": "turned off two-factor for %t",
-	"rotation.due": "%d in %t should get new values", "hook.create": "added a webhook to %t (%d)", "hook.delete": "removed a webhook to %t",
+	"rotation.due": "%d in %t should get new values", "token.expiring": "the token %t expires soon (%d)", "hook.create": "added a webhook to %t (%d)", "hook.delete": "removed a webhook to %t",
 }
 
 func alertText(e *event) string {
@@ -30,7 +30,7 @@ func alertText(e *event) string {
 		return ""
 	}
 	t := strings.NewReplacer("%t", e.Target, "%d", e.Detail).Replace(f)
-	if e.Action == "rotation.due" {
+	if e.Actor == "envx" {
 		return "envx: " + t
 	}
 	return "envx: " + e.Actor + " " + strings.ReplaceAll(t, " ()", "")
