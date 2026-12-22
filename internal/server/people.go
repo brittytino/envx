@@ -56,7 +56,7 @@ func (a *App) people(org *Org) ([]*person, error) {
 	}); err != nil {
 		return nil, err
 	}
-	return out, a.each(`SELECT t.owner_id,'',COUNT(*) FROM tokens t JOIN projects p ON p.id=t.project_id WHERE t.kind='service' AND p.org_id=? AND p.deleted_at=0 GROUP BY 1`, []any{org.ID}, func(uid, _ string, n int) {
+	return out, a.each(`SELECT t.owner_id,'',COUNT(*) FROM tokens t JOIN projects p ON p.id=t.project_id WHERE t.kind='service' AND p.org_id=? AND `+live("t")+` GROUP BY 1`, []any{org.ID}, func(uid, _ string, n int) {
 		if m := by[uid]; m != nil {
 			m.Tokens = n
 		}
@@ -175,7 +175,7 @@ func (a *App) exposureOf(orgID string, u *User) ([]exposure, error) {
 	        CASE WHEN s.updated_by=? THEN s.updated_at ELSE 0 END) AS seen,
 	    s.updated_by=?, s.flagged<>''
 	  FROM secrets s JOIN projects p ON p.id=s.project_id JOIN environments e ON e.id=s.env_id LEFT JOIN services sv ON sv.id=s.service_id
-	  WHERE p.org_id=? AND p.deleted_at=0 AND e.deleted_at=0
+	  WHERE p.org_id=? AND p.deleted_at=0 AND e.deleted_at=0 AND COALESCE(sv.deleted_at,0)=0
 	  GROUP BY s.id HAVING seen>0 ORDER BY p.slug,e.position,4,s.key`, u.ID, u.Email, u.Email, orgID)
 	if err != nil {
 		return nil, err
@@ -231,7 +231,7 @@ func (a *App) handleMemberGet(w http.ResponseWriter, r *http.Request, p *Princip
 	}
 	var sessions, terminals, pending int
 	a.db.QueryRow(`SELECT COALESCE(SUM(kind='session'),0),COALESCE(SUM(kind='cli'),0) FROM tokens WHERE user_id=? AND expires_at>?`, who.ID, now()).Scan(&sessions, &terminals)
-	a.db.QueryRow(`SELECT COUNT(*) FROM change_requests c JOIN projects p ON p.id=c.project_id WHERE p.org_id=? AND c.user_id=? AND c.status='pending'`, org.ID, who.ID).Scan(&pending)
+	a.db.QueryRow(`SELECT COUNT(*) FROM change_requests c JOIN projects p ON p.id=c.project_id WHERE p.org_id=? AND c.user_id=? AND c.status='pending' AND `+live("c"), org.ID, who.ID).Scan(&pending)
 	conns := []string{}
 	if err := a.each(`SELECT p.slug,'' FROM integrations i JOIN projects p ON p.id=i.project_id WHERE p.org_id=? AND p.deleted_at=0 AND i.created_by=? ORDER BY 1`, []any{org.ID, who.Email}, func(s, _ string, _ int) { conns = append(conns, s) }); err != nil {
 		return err
@@ -296,6 +296,12 @@ func (a *App) handleMemberDelete(w http.ResponseWriter, r *http.Request, p *Prin
 		{`DELETE FROM group_members WHERE user_id=? AND group_id IN (SELECT id FROM groups WHERE org_id=?)`, []any{uid, org.ID}},
 		{`DELETE FROM personal_values WHERE user_id=? AND project_id IN ` + inOrg, []any{uid, org.ID}},
 	}
+	if !self { // tokens in the trash weren't part of the question above, and a restore would bring them back to life
+		steps = append(steps, struct {
+			q    string
+			args []any
+		}{`DELETE FROM tokens WHERE kind='service' AND owner_id=? AND project_id IN ` + inOrg + ` AND NOT ` + live("tokens"), []any{uid, org.ID}})
+	}
 	if revoke {
 		steps = append(steps, struct {
 			q    string
@@ -318,6 +324,12 @@ func (a *App) handleMemberDelete(w http.ResponseWriter, r *http.Request, p *Prin
 	why := "known to " + u.Email + ", who left"
 	for _, x := range flag {
 		if _, err := tx.Exec(`UPDATE secrets SET flagged=? WHERE id=?`, why, x.id); err != nil {
+			return err
+		}
+	}
+	if !self && q.Get("flag") == "1" { // the same for what is in the trash, so the mark is there after a restore
+		if _, err := tx.Exec(`UPDATE secrets SET flagged=? WHERE project_id IN `+inOrg+` AND NOT `+live("secrets")+` AND (updated_by=? OR EXISTS(SELECT 1 FROM reads r
+		  WHERE r.env_id=secrets.env_id AND r.subject=? AND (r.service_id=secrets.service_id OR secrets.service_id='') AND r.last_at>=secrets.updated_at))`, why, org.ID, u.Email, uid); err != nil {
 			return err
 		}
 	}

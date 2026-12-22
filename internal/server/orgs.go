@@ -141,7 +141,7 @@ func (a *App) handleOrgDelete(w http.ResponseWriter, r *http.Request, p *Princip
 		return err
 	}
 	if live > 0 {
-		return errf(409, "delete its %d project(s) first", live)
+		return errf(409, "move its %d project(s) to the trash first", live)
 	}
 	for _, q := range []string{
 		`DELETE FROM secret_versions WHERE project_id IN (SELECT id FROM projects WHERE org_id=?)`,

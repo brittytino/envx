@@ -1,9 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -66,7 +68,7 @@ func (a *App) scope(p *Principal, r *http.Request, env, svc string) (*scopeCtx, 
 
 func (a *App) serviceNames(projID string) map[string]string {
 	m := map[string]string{"": "shared"}
-	rows, err := a.db.Query(`SELECT id,name FROM services WHERE project_id=?`, projID)
+	rows, err := a.db.Query(`SELECT id,name FROM services WHERE project_id=? AND deleted_at=0`, projID)
 	if err != nil {
 		return m
 	}
@@ -79,6 +81,30 @@ func (a *App) serviceNames(projID string) map[string]string {
 	return m
 }
 
+// Both run on the unique index (env_id, service_id, key).
+const (
+	loadColumns  = `SELECT key,value,version,updated_by,updated_at,service_id,note,rotate_days,due_at,flagged FROM secrets WHERE env_id=? AND `
+	loadExact    = loadColumns + `service_id=?`
+	loadResolved = loadColumns + `service_id IN (?, '')`
+)
+
+// lockScope makes sure, inside a transaction that holds the write lock, that a scope is still what the request found:
+// not moved to the trash meanwhile, and still encrypted with the same key.
+func lockScope(tx *sql.Tx, sc *scopeCtx) error {
+	var wrapped []byte
+	err := tx.QueryRow(`SELECT p.wrapped_dek FROM projects p JOIN environments e ON e.project_id=p.id WHERE p.id=? AND e.id=? AND p.deleted_at=0 AND e.deleted_at=0
+	  AND (?='' OR EXISTS(SELECT 1 FROM services s WHERE s.id=? AND s.deleted_at=0))`, sc.acc.Proj.ID, sc.env.ID, sc.svcID, sc.svcID).Scan(&wrapped)
+	if err == sql.ErrNoRows {
+		return errf(404, "%s was deleted a moment ago", scopeLabel(sc))
+	} else if err != nil {
+		return err
+	}
+	if !bytes.Equal(wrapped, sc.acc.Proj.Wrapped) {
+		return errf(409, "this project's encryption key was replaced a moment ago, please try again")
+	}
+	return nil
+}
+
 // load returns decrypted variables for a scope. With resolved=true the shared
 // scope is merged underneath the service scope (service wins).
 func (a *App) load(sc *scopeCtx, resolved bool) ([]item, error) {
@@ -87,12 +113,11 @@ func (a *App) load(sc *scopeCtx, resolved bool) ([]item, error) {
 		return nil, err
 	}
 	names := a.serviceNames(sc.acc.Proj.ID)
-	q := `SELECT key,value,version,updated_by,updated_at,service_id,note,rotate_days,due_at,flagged FROM secrets WHERE env_id=? AND service_id=?`
-	args := []any{sc.env.ID, sc.svcID}
+	q := loadExact
 	if resolved && sc.svcID != "" {
-		q = `SELECT key,value,version,updated_by,updated_at,service_id,note,rotate_days,due_at,flagged FROM secrets WHERE env_id=? AND service_id IN (?, '')`
+		q = loadResolved
 	}
-	rows, err := a.db.Query(q, args...)
+	rows, err := a.db.Query(q, sc.env.ID, sc.svcID)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +139,9 @@ func (a *App) load(sc *scopeCtx, resolved bool) ([]item, error) {
 			continue // service value already present; shared never overrides
 		}
 		merged[it.Key] = it
+	}
+	if err := rows.Err(); err != nil { // half a list would look like missing variables
+		return nil, err
 	}
 	out := make([]item, 0, len(merged))
 	for _, it := range merged {
@@ -160,6 +188,9 @@ type changeSet struct {
 	Delete  []string          `json:"delete"`
 	Replace bool              `json:"replace"` // delete keys in scope that are not in Set
 	Note    string            `json:"note"`    // why, shown to the reviewer
+	// Personal says what to do with values that are the caller's own (see leaveOwn): "" leaves them alone if they are
+	// unchanged, "skip" leaves these variables alone altogether, "write" gives them to the team.
+	Personal string `json:"personal"`
 }
 
 type changeResult struct {
@@ -168,6 +199,7 @@ type changeResult struct {
 	Deleted   []string `json:"deleted"`
 	Unchanged int      `json:"unchanged"`
 	Skipped   int      `json:"skipped"`
+	Personal  []string `json:"personal,omitempty"` // left alone because these are the caller's own values
 }
 
 func validateChange(set map[string]string, del []string) error {
@@ -213,7 +245,10 @@ func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor 
 		return nil, err
 	}
 	defer tx.Rollback()
-	pid, eid, sid := sc.acc.Proj.ID, sc.env.ID, sc.svcID
+	if err := lockScope(tx, sc); err != nil {
+		return nil, err
+	}
+	pid, eid, sid, at := sc.acc.Proj.ID, sc.env.ID, sc.svcID, now() // one moment for the whole change, so it can be found again
 	res := &changeResult{Created: []string{}, Updated: []string{}, Deleted: []string{}}
 
 	keys := make([]string, 0, len(set))
@@ -231,7 +266,7 @@ func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor 
 		}
 		if exists {
 			old, err := vault.Open(dek, cur, aad(pid, eid, sid, k))
-			if err == nil && (string(old) == v || (hasRef(string(old)) && expanded[k] == v)) {
+			if err == nil && (string(old) == v || (!ch.Exact && hasRef(string(old)) && expanded[k] == v)) {
 				res.Unchanged++
 				continue
 			}
@@ -252,18 +287,18 @@ func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor 
 		if exists {
 			action = "update"
 			_, err = tx.Exec(`UPDATE secrets SET value=?,version=?,updated_by=?,updated_at=?,flagged='',due_at=CASE WHEN rotate_days>0 THEN ?+rotate_days*86400 ELSE 0 END WHERE env_id=? AND service_id=? AND key=?`,
-				enc, ver, actor, now(), now(), eid, sid, k)
+				enc, ver, actor, at, at, eid, sid, k)
 			res.Updated = append(res.Updated, k)
 		} else {
 			_, err = tx.Exec(`INSERT INTO secrets(id,project_id,env_id,service_id,key,value,version,updated_by,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-				newID(), pid, eid, sid, k, enc, ver, actor, now())
+				newID(), pid, eid, sid, k, enc, ver, actor, at)
 			res.Created = append(res.Created, k)
 		}
 		if err != nil {
 			return nil, err
 		}
 		if _, err := tx.Exec(`INSERT INTO secret_versions(project_id,env_id,service_id,key,version,value,action,by_user,at) VALUES(?,?,?,?,?,?,?,?,?)`,
-			pid, eid, sid, k, ver, enc, action, actor, now()); err != nil {
+			pid, eid, sid, k, ver, enc, action, actor, at); err != nil {
 			return nil, err
 		}
 	}
@@ -280,7 +315,7 @@ func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor 
 		for rows.Next() {
 			var k string
 			rows.Scan(&k)
-			if _, keep := set[k]; !keep {
+			if _, keep := set[k]; !keep && !slices.Contains(ch.Keep, k) {
 				toDelete[k] = true
 			}
 		}
@@ -304,14 +339,18 @@ func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor 
 			return nil, err
 		}
 		if _, err := tx.Exec(`INSERT INTO secret_versions(project_id,env_id,service_id,key,version,value,action,by_user,at) VALUES(?,?,?,?,?,NULL,'delete',?,?)`,
-			pid, eid, sid, k, ver, actor, now()); err != nil {
+			pid, eid, sid, k, ver, actor, at); err != nil {
 			return nil, err
 		}
 		res.Deleted = append(res.Deleted, k)
 	}
 	var ev *event
+	what, detail := "changed variables", describeChange(res)
+	if ch.Back > 0 {
+		action, what, detail = "secrets.restore", "restored variables", "back to "+moment(ch.Back)+": "+detail
+	}
 	if changed(res) {
-		ev = newEvent(p, sc.acc.Org.ID, pid, action, scopeLabel(sc), describeChange(res))
+		ev = newEvent(p, sc.acc.Org.ID, pid, action, scopeLabel(sc), detail)
 		if err := a.writeEvent(tx, ev, countUse(p, sc, "change")); err != nil {
 			return nil, err
 		}
@@ -322,7 +361,7 @@ func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor 
 	if ev != nil {
 		a.alert(ev)
 		a.afterChange(sc)
-		a.notify(sc, p.Actor(), action, "changed variables", res)
+		a.notify(sc, p.Actor(), action, what, res)
 	}
 	return res, nil
 }
@@ -390,7 +429,11 @@ func (a *App) handleSecretsPut(w http.ResponseWriter, r *http.Request, p *Princi
 	if in.Replace && !sc.acc.canWrite(sc.env) {
 		return errf(403, "you can propose changes to %s, but not replace everything in it", sc.env.Slug)
 	}
-	return a.commit(w, p, sc, change{Set: in.Set, Delete: in.Delete, Replace: in.Replace, Note: in.Note}, "secrets.update")
+	ch := change{Set: in.Set, Delete: in.Delete, Replace: in.Replace, Note: in.Note}
+	if err := a.leaveOwn(p, sc, &ch, in.Personal, false); err != nil {
+		return err
+	}
+	return a.commit(w, p, sc, ch, "secrets.update")
 }
 
 func (a *App) handleSecretsImport(w http.ResponseWriter, r *http.Request, p *Principal) error {
@@ -399,6 +442,7 @@ func (a *App) handleSecretsImport(w http.ResponseWriter, r *http.Request, p *Pri
 		Service   string `json:"service"`
 		Content   string `json:"content"`
 		Overwrite bool   `json:"overwrite"`
+		Personal  string `json:"personal"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		return err
@@ -415,7 +459,11 @@ func (a *App) handleSecretsImport(w http.ResponseWriter, r *http.Request, p *Pri
 	for _, kv := range pairs {
 		set[kv.Key] = kv.Value
 	}
-	return a.commit(w, p, sc, change{Set: set, SkipExisting: !in.Overwrite}, "secrets.import")
+	ch := change{Set: set, SkipExisting: !in.Overwrite}
+	if err := a.leaveOwn(p, sc, &ch, in.Personal, true); err != nil {
+		return err
+	}
+	return a.commit(w, p, sc, ch, "secrets.import")
 }
 
 // ---------- export (used by the CLI and CI) ----------
@@ -433,8 +481,23 @@ func (a *App) handleSecretsExport(w http.ResponseWriter, r *http.Request, p *Pri
 	if err != nil {
 		return err
 	}
-	m := expandRefs(itemMap(items))
-	if err := a.auditUse(p, sc, "secrets.pull", "pull", fmt.Sprintf("%d keys", len(m))); err != nil {
+	m, detail := itemMap(items), ""
+	if p.User != nil {
+		n := 0
+		if q.Get("personal") != "0" {
+			own, err := a.ownFor(p, sc)
+			if err != nil { // the team's database instead of your own would be a nasty surprise
+				return err
+			}
+			n = len(layOver(m, items, own, sc.svcID))
+		}
+		w.Header().Set("X-Envx-Personal", fmt.Sprint(n))
+		if n > 0 {
+			detail = fmt.Sprintf(", %d of them their own", n)
+		}
+	}
+	m = expandRefs(m)
+	if err := a.auditUse(p, sc, "secrets.pull", "pull", fmt.Sprintf("%d keys", len(m))+detail); err != nil {
 		return err
 	}
 	switch q.Get("format") {
@@ -515,10 +578,12 @@ func (a *App) handleSecretsRollback(w http.ResponseWriter, r *http.Request, p *P
 	var action string
 	err = a.db.QueryRow(`SELECT value,action FROM secret_versions WHERE env_id=? AND service_id=? AND key=? AND version=?`,
 		sc.env.ID, sc.svcID, in.Key, in.Version).Scan(&enc, &action)
-	if err != nil {
-		return errf(404, "version not found")
+	if err == sql.ErrNoRows {
+		return errf(404, "version %d of %s isn't there any more", in.Version, clip(in.Key, 60))
+	} else if err != nil {
+		return err
 	}
-	ch := change{}
+	ch := change{Exact: true}
 	if enc == nil {
 		ch.Delete = []string{in.Key}
 	} else {
@@ -536,6 +601,9 @@ func (a *App) handleSecretsRollback(w http.ResponseWriter, r *http.Request, p *P
 }
 
 // ---------- drift: which keys exist in which environments ----------
+
+// The unique index on secrets has every name; no value has to be read for this.
+const driftQuery = `SELECT s.key,e.slug FROM environments e CROSS JOIN secrets s ON s.env_id=e.id WHERE e.project_id=? AND e.deleted_at=0 AND s.service_id IN (?, '')`
 
 func (a *App) handleSecretsDrift(w http.ResponseWriter, r *http.Request, p *Principal) error {
 	acc, err := a.projectFor(p, r.PathValue("org"), r.PathValue("proj"))
@@ -562,7 +630,7 @@ func (a *App) handleSecretsDrift(w http.ResponseWriter, r *http.Request, p *Prin
 		envs = append(envs, e.Slug)
 	}
 	presence := map[string]map[string]bool{}
-	rows, err := a.db.Query(`SELECT s.key,e.slug FROM secrets s JOIN environments e ON e.id=s.env_id WHERE s.project_id=? AND e.deleted_at=0 AND s.service_id IN (?, '')`, acc.Proj.ID, sid)
+	rows, err := a.db.Query(driftQuery, acc.Proj.ID, sid)
 	if err != nil {
 		return err
 	}

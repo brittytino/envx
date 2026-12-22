@@ -477,6 +477,11 @@ func (a *App) authenticate(r *http.Request) (*Principal, error) {
 	if t.AllowedIPs != "" && !ipAllowed(ip, strings.Fields(t.AllowedIPs)) {
 		return nil, errf(401, "this token can't be used from %s", ip)
 	}
+	if t.Kind == "service" {
+		if err := a.tokenInTrash(&t); err != nil {
+			return nil, err
+		}
+	}
 	p := &Principal{Tok: &t, ViaCookie: cookie}
 	if t.UserID != "" {
 		var u User
@@ -728,8 +733,11 @@ func (a *App) serviceFor(projID, name string) (string, error) {
 		return "", nil
 	}
 	var id string
-	if a.db.QueryRow(`SELECT id FROM services WHERE project_id=? AND name=?`, projID, name).Scan(&id) != nil {
+	err := a.db.QueryRow(`SELECT id FROM services WHERE project_id=? AND name=? AND deleted_at=0`, projID, name).Scan(&id)
+	if err == sql.ErrNoRows {
 		return "", errf(404, "service %q not found", name)
+	} else if err != nil {
+		return "", unavailable(err)
 	}
 	return id, nil
 }

@@ -88,7 +88,12 @@ type change struct {
 	Delete       []string          `json:"delete"`
 	Replace      bool              `json:"replace"`
 	SkipExisting bool              `json:"skip_existing"`
-	Note         string            `json:"note,omitempty"` // why, for the reviewer
+	Note         string            `json:"note,omitempty"`  // why, for the reviewer
+	Exact        bool              `json:"exact,omitempty"` // store the values as they are, even one that a ${REFERENCE} gives today
+	Keep         []string          `json:"keep,omitempty"`  // left alone by Replace
+	Back         int64             `json:"back,omitempty"`  // the moment this goes back to
+
+	own []string // left out because these are the author's own values
 }
 
 func (c change) summary() string {
@@ -130,10 +135,14 @@ func (a *App) commit(w http.ResponseWriter, p *Principal, sc *scopeCtx, ch chang
 		if !sc.acc.canRead(sc.env, sc.svcID) { // don't confirm a guess at a hidden value
 			res.Skipped, res.Unchanged = res.Skipped+res.Unchanged, 0
 		}
+		res.Personal, res.Skipped = ch.own, res.Skipped+len(ch.own)
 		writeJSON(w, 200, res)
 		return nil
 	}
 	if len(ch.Set)+len(ch.Delete) == 0 && !ch.Replace {
+		if len(ch.own) > 0 {
+			return errf(400, "nothing to change: these are your own values (%s)", clip(strings.Join(ch.own, ", "), 200))
+		}
 		return errf(400, "nothing to change")
 	}
 	dek, err := a.dek(sc.acc.Proj)
@@ -165,7 +174,11 @@ func (a *App) commit(w http.ResponseWriter, p *Principal, sc *scopeCtx, ch chang
 	a.audit(p, sc.acc.Org.ID, sc.acc.Proj.ID, "change.request", scopeLabel(sc), ch.summary())
 	a.notify(sc, p.Actor(), "change.request", "requested a change ("+ch.summary()+")", nil)
 	a.mailReviewers(sc.acc, sc.env, p.User.ID, fmt.Sprintf("%s wants to change %s/%s", p.User.Email, sc.acc.Proj.Slug, sc.env.Slug), ch.summary()+"\n"+clip(ch.Note, 500))
-	writeJSON(w, 202, map[string]any{"pending": true, "id": id, "created": []string{}, "updated": []string{}, "deleted": []string{}})
+	out := map[string]any{"pending": true, "id": id, "created": []string{}, "updated": []string{}, "deleted": []string{}}
+	if len(ch.own) > 0 {
+		out["personal"], out["skipped"] = ch.own, len(ch.own)
+	}
+	writeJSON(w, 202, out)
 	return nil
 }
 
@@ -205,7 +218,7 @@ func (acc *Access) canReview(e *Env) bool {
 func (a *App) changeRows(acc *Access, p *Principal, where string) ([]*changeRow, error) {
 	rows, err := a.db.Query(`SELECT c.id,e.id,e.slug,e.read_role,e.write_role,COALESCE(s.name,''),c.summary,c.status,c.note,c.created_by,c.user_id,c.created_at,c.reviewed_by,c.reviewed_at,c.review_note
 	  FROM change_requests c JOIN environments e ON e.id=c.env_id LEFT JOIN services s ON s.id=c.service_id
-	  WHERE c.project_id=? AND e.deleted_at=0 AND `+where+` ORDER BY (c.status='pending') DESC, c.created_at DESC LIMIT 100`, acc.Proj.ID)
+	  WHERE c.project_id=? AND e.deleted_at=0 AND COALESCE(s.deleted_at,0)=0 AND `+where+` ORDER BY (c.status='pending') DESC, c.created_at DESC LIMIT 100`, acc.Proj.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -249,6 +262,7 @@ type request struct {
 	base                map[string]int
 	createdAt           int64
 	mine, canRead       bool
+	trimmed             bool // decided long ago, its values are gone
 	staleKeys           []string
 }
 
@@ -263,7 +277,7 @@ func (a *App) loadChange(r *http.Request, p *Principal) (*request, error) {
 	q := &request{id: r.PathValue("id")}
 	var env, svcID, base string
 	var enc []byte
-	if a.db.QueryRow(`SELECT e.slug,c.service_id,c.created_by,c.user_id,c.status,c.payload,c.base,c.note,c.created_at FROM change_requests c JOIN environments e ON e.id=c.env_id WHERE c.id=? AND c.project_id=?`,
+	if a.db.QueryRow(`SELECT e.slug,c.service_id,c.created_by,c.user_id,c.status,c.payload,c.base,c.note,c.created_at FROM change_requests c JOIN environments e ON e.id=c.env_id WHERE c.id=? AND c.project_id=? AND `+live("c"),
 		q.id, acc.Proj.ID).Scan(&env, &svcID, &q.by, &q.uid, &q.status, &enc, &base, &q.note, &q.createdAt) != nil {
 		return nil, errNotFound
 	}
@@ -279,12 +293,16 @@ func (a *App) loadChange(r *http.Request, p *Principal) (*request, error) {
 	if err != nil {
 		return nil, err
 	}
-	pt, err := vault.Open(dek, enc, payloadAAD(q.id))
-	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(pt, &q.ch); err != nil {
-		return nil, err
+	if len(enc) > 0 { // empty once the organization's rule for old values has removed it (trimHistory)
+		pt, err := vault.Open(dek, enc, payloadAAD(q.id))
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(pt, &q.ch); err != nil {
+			return nil, err
+		}
+	} else {
+		q.ch, q.trimmed = change{Set: map[string]string{}, Delete: []string{}}, true
 	}
 	raw := ""
 	if svcID != "" {
@@ -312,7 +330,7 @@ func (a *App) handleChangeGet(w http.ResponseWriter, r *http.Request, p *Princip
 	if err != nil {
 		return err
 	}
-	out := map[string]any{"set": q.ch.Set, "delete": q.ch.Delete, "replace": q.ch.Replace, "created_by": q.by, "status": q.status, "note": q.note}
+	out := map[string]any{"set": q.ch.Set, "delete": q.ch.Delete, "replace": q.ch.Replace, "created_by": q.by, "status": q.status, "note": q.note, "values_removed": q.trimmed}
 	if q.canRead && q.status == "pending" { // what it would replace, for people who may see that anyway
 		items, err := a.load(q.sc, false)
 		if err != nil {
@@ -322,7 +340,7 @@ func (a *App) handleChangeGet(w http.ResponseWriter, r *http.Request, p *Princip
 		for _, it := range items {
 			if _, ok := q.ch.Set[it.Key]; ok || slices.Contains(q.ch.Delete, it.Key) {
 				cur[it.Key] = it.Value
-			} else if q.ch.Replace {
+			} else if q.ch.Replace && !slices.Contains(q.ch.Keep, it.Key) {
 				gone = append(gone, it.Key)
 			}
 		}
