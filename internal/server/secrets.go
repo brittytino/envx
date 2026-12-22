@@ -354,13 +354,16 @@ func (a *App) apply(p *Principal, sc *scopeCtx, action string, ch change, actor 
 		if err := a.writeEvent(tx, ev, countUse(p, sc, "change")); err != nil {
 			return nil, err
 		}
+		if err := a.markSync(tx, sc); err != nil { // part of the change, so that a restart can't lose it
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	if ev != nil {
 		a.alert(ev)
-		a.afterChange(sc)
+		a.sync.wake()
 		a.notify(sc, p.Actor(), action, what, res)
 	}
 	return res, nil

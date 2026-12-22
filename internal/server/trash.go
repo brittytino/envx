@@ -479,12 +479,13 @@ func restorePlace(tx *sql.Tx, projID, id string) error {
 
 // catchUp sends restored variables to GitHub again: shared ones may have changed while this was in the trash.
 func (a *App) catchUp(t *trashItem) {
+	defer a.sync.wake()
 	for _, e := range t.envs {
 		sc := &scopeCtx{acc: t.acc, env: e}
 		if t.Kind == "service" {
 			sc.svcID = t.ID
 		}
-		a.afterChange(sc)
+		a.save(nil, func(tx *sql.Tx) error { return a.markSync(tx, sc) })
 	}
 }
 

@@ -29,7 +29,7 @@ func newTeamWith(t *testing.T, mut func(*Config)) *team {
 
 func (c *team) join(email, role string) string {
 	c.t.Helper()
-	l := c.expect(201, c.owner, "POST", c.org+"/invites", map[string]any{"email": email, "role": role})["link"].(string)
+	l := c.expect(201, c.owner, "POST", c.org+"/invites", map[string]any{"email": email, "role": role, "link": true})["link"].(string)
 	return c.signup(email, l[strings.LastIndex(l, "/")+1:])
 }
 

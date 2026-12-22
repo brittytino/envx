@@ -216,7 +216,7 @@ func (a *App) snapshot(org *Org) ([]*reviewItem, error) {
 			"service": orDefault(t.Service, "any"), "owner": t.Owner, "created_at": t.CreatedAt, "last_used": t.LastUsed, "expires_at": t.ExpiresAt}})
 	}
 	rows, err := a.db.Query(`SELECT t.id,t.name,t.subject,t.ref,p.slug,e.slug,COALESCE(s.name,'any'),t.created_by,t.created_at,t.last_used FROM trusts t JOIN projects p ON p.id=t.project_id JOIN environments e ON e.id=t.env_id
-	  LEFT JOIN services s ON s.id=t.service_id WHERE p.org_id=? AND p.deleted_at=0 AND e.deleted_at=0 ORDER BY t.name`, org.ID)
+	  LEFT JOIN services s ON s.id=t.service_id WHERE p.org_id=? AND `+live("t")+` ORDER BY t.name`, org.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -625,8 +625,9 @@ func (a *App) evidence(org *Org, since int64) (map[string][]byte, error) {
 		files[name] = csvBytes(out)
 		return rows.Err()
 	}
+	// decisions stay on record when the project is deleted later, under the name it had
 	if err := table("changes.csv", []string{"project", "environment", "service", "change", "note", "status", "asked_by", "asked_at", "decided_by", "decided_at", "review_note"},
-		`SELECT p.slug,e.slug,COALESCE(s.name,'shared'),c.summary,c.note,c.status,c.created_by,c.created_at,c.reviewed_by,c.reviewed_at,c.review_note FROM change_requests c JOIN projects p ON p.id=c.project_id
+		`SELECT CASE WHEN p.old_slug<>'' THEN p.old_slug ELSE p.slug END,CASE WHEN e.old_slug<>'' THEN e.old_slug ELSE e.slug END,COALESCE(CASE WHEN s.old_name<>'' THEN s.old_name ELSE s.name END,'shared'),c.summary,c.note,c.status,c.created_by,c.created_at,c.reviewed_by,c.reviewed_at,c.review_note FROM change_requests c JOIN projects p ON p.id=c.project_id
 		 JOIN environments e ON e.id=c.env_id LEFT JOIN services s ON s.id=c.service_id WHERE p.org_id=? AND c.created_at>=? ORDER BY c.created_at`, org.ID, since); err != nil {
 		return nil, err
 	}

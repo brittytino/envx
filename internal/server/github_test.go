@@ -27,6 +27,7 @@ type fakeGitHub struct {
 	envCreated              []string
 	profile                 map[string]any
 	emails                  []map[string]any
+	fakeKnobs               // failures, limits and latency, see sync_test.go
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -98,7 +99,7 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	})
 	mux.HandleFunc("GET /user", authed(func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(f.profile) }))
 	mux.HandleFunc("GET /user/emails", authed(func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(f.emails) }))
-	f.srv = httptest.NewServer(mux)
+	f.srv = httptest.NewServer(f.wrap(mux))
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -124,6 +125,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 func TestGitHubActionsSync(t *testing.T) {
 	gh := newFakeGitHub(t)
 	c := newTestWith(t, func(cfg *Config) { cfg.GitHubAPI = gh.srv.URL; cfg.SyncDelay = 50 * time.Millisecond })
+	startSync(t, appOf(c))
 	alice := c.signup("alice@x.io", "")
 	c.expect(201, alice, "POST", "/api/orgs", map[string]any{"name": "Acme"})
 	c.expect(201, alice, "POST", "/api/orgs/acme/projects", map[string]any{"name": "shop", "services": []map[string]string{{"name": "api", "path": "apps/api"}}})
@@ -146,12 +148,10 @@ func TestGitHubActionsSync(t *testing.T) {
 	c.expect(201, alice, "POST", base+"/github/targets", map[string]any{"env": "production", "github_environment": "production", "prefix": "APP_"})
 	c.expect(400, alice, "POST", base+"/github/targets", map[string]any{"env": "production", "prefix": "bad prefix!"})
 
-	res := c.expect(200, alice, "POST", base+"/github/sync", map[string]any{})
-	for _, r := range res["results"].([]any) {
-		if e := r.(map[string]any)["error"]; e != nil && e != "" {
-			t.Fatalf("sync error: %v", e)
-		}
+	if n := c.expect(202, alice, "POST", base+"/github/sync", map[string]any{})["queued"]; n != 2.0 {
+		t.Fatalf("queued %v", n)
 	}
+	waitFor(t, "both targets", func() bool { return statesOf(c, alice, base) == "ok ok" })
 	if v, _ := gh.get(gh.repoSecrets, "DB"); v != "api-db" { // service value overrides shared, and GitHub could decrypt it
 		t.Fatalf("DB = %q", v)
 	}

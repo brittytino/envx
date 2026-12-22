@@ -344,10 +344,10 @@ func (a *App) removeMember(p *Principal, org *Org, u *User, revoke, mark bool) (
 			return 0, err
 		}
 	}
-	if !self && q.Get("flag") == "1" { // the same for what is in the trash, so the mark is there after a restore
+	if !self && mark { // the same for what is in the trash, so the mark is there after a restore
 		if _, err := tx.Exec(`UPDATE secrets SET flagged=? WHERE project_id IN `+inOrg+` AND NOT `+live("secrets")+` AND (updated_by=? OR EXISTS(SELECT 1 FROM reads r
 		  WHERE r.env_id=secrets.env_id AND r.subject=? AND (r.service_id=secrets.service_id OR secrets.service_id='') AND r.last_at>=secrets.updated_at))`, why, org.ID, u.Email, uid); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if err := tx.Commit(); err != nil {

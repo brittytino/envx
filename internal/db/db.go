@@ -280,13 +280,17 @@ ALTER TABLE services ADD COLUMN deleted_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE services ADD COLUMN old_name TEXT NOT NULL DEFAULT '';
 
 -- GitHub sync: work that survives a restart, and only what changed is sent
-ALTER TABLE sync_targets ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;     -- 1 = waiting to be synced
+ALTER TABLE sync_targets ADD COLUMN dirty INTEGER NOT NULL DEFAULT 0;     -- 1 = waiting, 2 = running, 3 = waiting and everything is sent again
 ALTER TABLE sync_targets ADD COLUMN retry_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sync_targets ADD COLUMN fails INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sync_targets ADD COLUMN sent TEXT NOT NULL DEFAULT '{}';      -- secret name -> keyed hash of the value GitHub has
 ALTER TABLE sync_targets ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
 ALTER TABLE integrations ADD COLUMN token_at INTEGER NOT NULL DEFAULT 0;  -- when the token was last replaced
 UPDATE integrations SET token_at=created_at;
+ALTER TABLE sync_targets ADD COLUMN skipped TEXT NOT NULL DEFAULT '{}';   -- variable -> why it was not sent
+ALTER TABLE sync_targets ADD COLUMN removing INTEGER NOT NULL DEFAULT 0;  -- 1 = delete what envx created in GitHub, then the target
+ALTER TABLE integrations ADD COLUMN removing INTEGER NOT NULL DEFAULT 0;  -- 1 = disconnected, kept until its targets are cleaned up
+ALTER TABLE integrations ADD COLUMN repo_id INTEGER NOT NULL DEFAULT 0;   -- GitHub's number for the repository; names can be reused
 
 -- variables: notes and rotation
 ALTER TABLE secrets ADD COLUMN note TEXT NOT NULL DEFAULT '';
@@ -352,6 +356,15 @@ CREATE TABLE org_hooks(
   created_by TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
+ALTER TABLE org_hooks ADD COLUMN changes_only INTEGER NOT NULL DEFAULT 0;  -- an audit stream without the events where somebody only looked
+ALTER TABLE org_hooks ADD COLUMN lost INTEGER NOT NULL DEFAULT 0;          -- events that retention removed before they could be delivered
+ALTER TABLE org_hooks ADD COLUMN failing_since INTEGER NOT NULL DEFAULT 0; -- first failure since the last success
+ALTER TABLE org_hooks ADD COLUMN last_error TEXT NOT NULL DEFAULT '';      -- stays visible after a later delivery worked
+ALTER TABLE org_hooks ADD COLUMN last_error_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE webhooks ADD COLUMN name TEXT NOT NULL DEFAULT '';
+ALTER TABLE webhooks ADD COLUMN failing_since INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE webhooks ADD COLUMN last_error TEXT NOT NULL DEFAULT '';
+ALTER TABLE webhooks ADD COLUMN last_error_at INTEGER NOT NULL DEFAULT 0;
 
 -- CI without stored tokens (OpenID Connect)
 CREATE TABLE trusts(

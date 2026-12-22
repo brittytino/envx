@@ -390,6 +390,10 @@ func (a *App) trimAuditStep(orgID string, reads bool, cut int64) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	hold, err := streamHold(tx, orgID, reads) // a stream that hasn't delivered an event yet keeps it
+	if err != nil {
+		return 0, err
+	}
 	rows, err := tx.Query(`SELECT id,at,seal FROM audit WHERE org_id=? AND reads=? ORDER BY id LIMIT 2000`, orgID, reads)
 	if err != nil {
 		return 0, err
@@ -401,7 +405,7 @@ func (a *App) trimAuditStep(orgID string, reads bool, cut int64) (int, error) {
 		var id, at int64
 		var seal string
 		rows.Scan(&id, &at, &seal)
-		if at >= cut {
+		if at >= cut || id > hold {
 			break
 		}
 		last, anchor = id, seal
@@ -411,11 +415,8 @@ func (a *App) trimAuditStep(orgID string, reads bool, cut int64) (int, error) {
 	if n == 0 {
 		return 0, nil
 	}
-	// a stream that hasn't delivered these yet keeps them
-	var cursor sql.NullInt64
-	tx.QueryRow(`SELECT MIN(cursor) FROM org_hooks WHERE org_id=? AND kind='audit'`, orgID).Scan(&cursor)
-	if cursor.Valid && cursor.Int64 < last {
-		return 0, nil
+	if err := a.countLost(tx, orgID, reads, last); err != nil {
+		return 0, err
 	}
 	if _, err := tx.Exec(`DELETE FROM audit WHERE org_id=? AND reads=? AND id<=?`, orgID, reads, last); err != nil {
 		return 0, err
