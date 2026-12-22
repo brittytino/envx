@@ -498,3 +498,5 @@ func (a *App) handleSyncNow(w http.ResponseWriter, r *http.Request, p *Principal
 	writeJSON(w, 200, map[string]any{"results": results})
 	return nil
 }
+
+func (a *App) syncLoop() {}

@@ -113,3 +113,7 @@ func (a *App) handleEnvDelete(w http.ResponseWriter, r *http.Request, p *Princip
 	writeJSON(w, 200, map[string]bool{"ok": true})
 	return nil
 }
+
+func (a *App) routesTrash(mux *http.ServeMux) {}
+
+func (a *App) emptyTrash() {}

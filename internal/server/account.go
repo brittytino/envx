@@ -32,7 +32,13 @@ func (a *App) janitor() {
 		a.db.Exec(`DELETE FROM tokens WHERE expires_at<>0 AND expires_at<? AND (kind<>'service' OR expires_at<?)`, now(), now()-30*86400) // expired service tokens stay listed for a month
 		a.db.Exec(`DELETE FROM invites WHERE expires_at<?`, now())
 		a.db.Exec(`DELETE FROM resets WHERE expires_at<?`, now())
-		time.Sleep(time.Hour)
+		a.emptyTrash()
+		a.remind()
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		}
 	}
 }
 

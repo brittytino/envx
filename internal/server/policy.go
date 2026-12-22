@@ -25,6 +25,8 @@ type Policy struct {
 	Emergency      bool     `json:"emergency"`        // members may open a locked environment themselves for one hour
 	MaxAccessHours int      `json:"max_access_hours"` // longest temporary access (default 72)
 	RotateDays     int      `json:"rotate_days"`      // values older than this are reported as due
+	NoPersonal     bool     `json:"no_personal"`      // developers can't keep their own values for dev
+	HistoryDays    int      `json:"history_days"`     // forget replaced values after this (0 keeps them forever)
 	AuditDays      int      `json:"audit_days"`       // delete audit events after this (0 keeps them forever)
 	ReadDays       int      `json:"read_days"`        // the same for pulls and views only (0 means 365)
 }
@@ -166,7 +168,7 @@ func (a *App) handlePolicyPut(w http.ResponseWriter, r *http.Request, p *Princip
 	}
 	next.EmailDomains = doms
 	for name, v := range map[string]struct{ n, max int }{"session_hours": {next.SessionHours, 24 * 30}, "cli_days": {next.CLIDays, 180}, "token_max_days": {next.TokenMaxDays, 3650},
-		"max_access_hours": {next.MaxAccessHours, 24 * 30}, "rotate_days": {next.RotateDays, 3650}, "audit_days": {next.AuditDays, 3650}, "read_days": {next.ReadDays, 3650}} {
+		"max_access_hours": {next.MaxAccessHours, 24 * 30}, "rotate_days": {next.RotateDays, 3650}, "audit_days": {next.AuditDays, 3650}, "read_days": {next.ReadDays, 3650}, "history_days": {next.HistoryDays, 3650}} {
 		if v.n < 0 || v.n > v.max {
 			return errf(400, "%s must be between 0 and %d", name, v.max)
 		}

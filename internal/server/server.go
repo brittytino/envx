@@ -21,6 +21,7 @@ import (
 	"os/signal"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -52,6 +53,13 @@ type Config struct {
 	SetupCode string
 	// SMTPURL (smtp://user:pass@host:587 or smtps://…:465) enables invite e-mails and password resets.
 	SMTPURL, SMTPFrom string
+	// Single sign-on (OpenID Connect). The server administrator can set the same things in the web app.
+	OIDCIssuer, OIDCClientID, OIDCClientSecret string
+	// Scheduled copies of the database.
+	BackupDir               string
+	BackupHours, BackupKeep int
+	// MetricsToken protects GET /metrics; without it the page doesn't exist.
+	MetricsToken string
 	// AllowPrivateWebhooks permits http:// and private/loopback webhook targets.
 	AllowPrivateWebhooks bool
 }
@@ -60,6 +68,12 @@ func ConfigFromEnv() Config {
 	get := func(k, d string) string {
 		if v := os.Getenv(k); v != "" {
 			return v
+		}
+		return d
+	}
+	num := func(k string, d int) int {
+		if n, err := strconv.Atoi(os.Getenv(k)); err == nil && n > 0 {
+			return n
 		}
 		return d
 	}
@@ -78,6 +92,13 @@ func ConfigFromEnv() Config {
 		SetupCode:            os.Getenv("ENVX_SETUP_CODE"),
 		SMTPURL:              os.Getenv("ENVX_SMTP_URL"),
 		SMTPFrom:             os.Getenv("ENVX_SMTP_FROM"),
+		OIDCIssuer:           strings.TrimRight(os.Getenv("ENVX_OIDC_ISSUER"), "/"),
+		OIDCClientID:         os.Getenv("ENVX_OIDC_CLIENT_ID"),
+		OIDCClientSecret:     os.Getenv("ENVX_OIDC_CLIENT_SECRET"),
+		BackupDir:            os.Getenv("ENVX_BACKUP_DIR"),
+		BackupHours:          num("ENVX_BACKUP_HOURS", 24),
+		BackupKeep:           num("ENVX_BACKUP_KEEP", 7),
+		MetricsToken:         os.Getenv("ENVX_METRICS_TOKEN"),
 		AllowPrivateWebhooks: os.Getenv("ENVX_ALLOW_PRIVATE_WEBHOOKS") == "1",
 	}
 }
@@ -132,6 +153,8 @@ func Run(cfg Config, ui fs.FS) error {
 	defer a.stop()
 	go a.janitor()
 	go a.streamAudit()
+	go a.syncLoop()
+	go a.backupLoop()
 	srv := &http.Server{
 		Addr: cfg.Addr, Handler: h,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
@@ -858,6 +881,15 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("POST "+pp+"/{proj}/secrets/rollback", a.api(true, a.handleSecretsRollback))
 	mux.HandleFunc("GET "+pp+"/{proj}/secrets/drift", a.api(true, a.handleSecretsDrift))
 	mux.HandleFunc("PATCH "+pp+"/{proj}/secrets/meta", a.api(true, a.handleSecretsMeta))
+
+	a.routesSSO(mux)
+	a.routesTrust(mux)
+	a.routesOps(mux)
+	a.routesTrash(mux)
+	a.routesRestore(mux)
+	a.routesPersonal(mux)
+	a.routesInsights(mux)
+	a.routesReviews(mux)
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, errNotFound) })
 

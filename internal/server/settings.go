@@ -62,3 +62,12 @@ func (a *App) signupMode() string {
 	}
 	return a.cfg.Signup
 }
+
+// serverAdmin guards the pages for whoever runs this server. It has to be a person in a browser: a stolen
+// terminal token must not be able to take over the whole installation.
+func (a *App) serverAdmin(p *Principal) error {
+	if p.User == nil || !p.User.ServerAdmin {
+		return errForbidden
+	}
+	return browserOnly(p)
+}
