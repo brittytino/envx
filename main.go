@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/brittytino/envx/internal/brand"
 	"github.com/brittytino/envx/internal/cli"
@@ -35,8 +37,15 @@ func main() {
 					addr += ":8080"
 				}
 			}
-			resp, err := http.Get("http://" + addr + "/healthz")
-			if err != nil || resp.StatusCode != 200 {
+			// Docker shows this output next to "unhealthy", so it has to say why
+			resp, err := (&http.Client{Timeout: 5 * time.Second}).Get("http://" + addr + "/readyz")
+			if err != nil {
+				fmt.Println("not answering")
+				os.Exit(1)
+			}
+			why, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+			fmt.Print(string(why))
+			if resp.StatusCode != 200 {
 				os.Exit(1)
 			}
 			return

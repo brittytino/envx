@@ -35,7 +35,7 @@ func aad(projID, envID, svcID, key string) []byte {
 	return []byte(projID + "|" + envID + "|" + svcID + "|" + key)
 }
 
-func (a *App) dek(pr *Project) ([]byte, error) { return a.v.UnwrapDEK(pr.Wrapped) }
+func (a *App) dek(pr *Project) ([]byte, error) { return a.v.UnwrapDEK(a.keys.current(pr)) }
 
 // scopeCtx bundles what every secrets endpoint needs.
 type scopeCtx struct {

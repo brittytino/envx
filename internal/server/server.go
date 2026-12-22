@@ -29,7 +29,6 @@ import (
 	"unicode"
 
 	"github.com/brittytino/envx/internal/brand"
-	"github.com/brittytino/envx/internal/db"
 	"github.com/brittytino/envx/internal/vault"
 )
 
@@ -60,6 +59,8 @@ type Config struct {
 	BackupHours, BackupKeep int
 	// MetricsToken protects GET /metrics; without it the page doesn't exist.
 	MetricsToken string
+	// LogRequests writes one line per request to the server's log.
+	LogRequests bool
 	// AllowPrivateWebhooks permits http:// and private/loopback webhook targets.
 	AllowPrivateWebhooks bool
 }
@@ -99,6 +100,7 @@ func ConfigFromEnv() Config {
 		BackupHours:          num("ENVX_BACKUP_HOURS", 24),
 		BackupKeep:           num("ENVX_BACKUP_KEEP", 7),
 		MetricsToken:         os.Getenv("ENVX_METRICS_TOKEN"),
+		LogRequests:          os.Getenv("ENVX_LOG_REQUESTS") == "1",
 		AllowPrivateWebhooks: os.Getenv("ENVX_ALLOW_PRIVATE_WEBHOOKS") == "1",
 	}
 }
@@ -117,16 +119,14 @@ type App struct {
 	ctx     context.Context
 	stop    context.CancelFunc
 	auditMu sync.Mutex
-	sealKey []byte // seals the audit log
+	sealKey []byte   // seals the audit log
+	keys    keyGate  // project keys while they are being replaced
+	ops     opsState // metrics, backups, readiness
 }
 
 // New opens storage and builds the HTTP handler.
 func New(cfg Config, ui fs.FS) (*App, http.Handler, error) {
-	d, err := db.Open(cfg.DataDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	v, err := vault.Load(cfg.DataDir)
+	d, v, err := openStore(cfg.DataDir) // checks the master key before it changes anything
 	if err != nil {
 		return nil, nil, err
 	}
@@ -145,6 +145,11 @@ func New(cfg Config, ui fs.FS) (*App, http.Handler, error) {
 }
 
 func Run(cfg Config, ui fs.FS) error {
+	lock, err := lockData(cfg.DataDir, 15*time.Second)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
 	a, h, err := New(cfg, ui)
 	if err != nil {
 		return err
@@ -202,6 +207,8 @@ type Principal struct {
 	Tok       *Token // the token used
 	ViaCookie bool
 	IP        string
+
+	held []*projectKey // released when the request is over (keygate.go)
 }
 
 type User struct {
@@ -263,6 +270,7 @@ func (a *App) api(auth bool, fn hfn) http.HandlerFunc {
 			writeErr(w, errf(403, "missing CSRF header"))
 			return
 		}
+		defer p.release()
 		if err := fn(w, r, p); err != nil {
 			writeErr(w, err)
 		}
@@ -645,6 +653,7 @@ func (a *App) projectFor(p *Principal, orgSlug, projSlug string) (*Access, error
 	if err := enforce(p, o, acc.OrgRole); err != nil {
 		return nil, err
 	}
+	a.keys.hold(p, &pr)
 	return acc, nil
 }
 
@@ -898,7 +907,7 @@ func (a *App) routes(ui fs.FS) http.Handler {
 		w.Header().Set("Cache-Control", "no-cache")
 		static.ServeHTTP(w, r)
 	})
-	return secureHeaders(sameSite(mux))
+	return a.observe(secureHeaders(sameSite(mux)))
 }
 
 // sameSite refuses writes that another website makes a visitor's browser send, cookie or not.

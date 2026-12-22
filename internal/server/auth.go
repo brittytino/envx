@@ -234,6 +234,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request, p *Principal) 
 	err := a.db.QueryRow(`SELECT id,email,name,pw_hash FROM users WHERE email=?`, email).Scan(&u.ID, &u.Email, &u.Name, &hash)
 	if err != nil {
 		checkPassword(dummyHash, in.Password) // equalize timing
+		a.ops.metrics.loginsFailed.Add(1)     // the others are counted with their audit event
 		return errf(401, "incorrect email or password")
 	}
 	who := &User{ID: u.ID, Email: u.Email, Name: u.Name}
