@@ -113,6 +113,7 @@ type App struct {
 	otp     otpStore     // signed in with GitHub, still owes a two-factor code
 	links   linkStore    // connecting an outside account to a signed-in person
 	sync    syncState    // GitHub sync coordination
+	hooks   hookQueues   // webhook deliveries under way
 
 	ctx     context.Context
 	stop    context.CancelFunc
@@ -859,6 +860,7 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("POST "+pp+"/{proj}/github/targets", a.api(true, a.handleTargetCreate))
 	mux.HandleFunc("DELETE "+pp+"/{proj}/github/targets/{id}", a.api(true, a.handleTargetDelete))
 	mux.HandleFunc("POST "+pp+"/{proj}/github/sync", a.api(true, a.handleSyncNow))
+	a.routesIntegrations(mux)
 	mux.HandleFunc("GET "+pp+"/{proj}/tokens", a.api(true, a.handleTokenList))
 	mux.HandleFunc("POST "+pp+"/{proj}/tokens", a.api(true, a.handleTokenCreate))
 	mux.HandleFunc("DELETE "+pp+"/{proj}/tokens/{id}", a.api(true, a.handleTokenDelete))
