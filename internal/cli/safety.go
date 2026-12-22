@@ -5,77 +5,40 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/brittytino/envx/internal/dotenv"
 )
 
 // ---------- leak scan ----------
 
-// looksSecret skips values that are short or ordinary words/URLs, which would only produce noise.
-func looksSecret(v string) bool {
-	if len(v) < 12 || strings.Contains(v, "\n") {
-		return false
-	}
-	if i := strings.Index(v, "://"); i > 0 && !strings.ContainsAny(v[i+3:], "@?") {
-		rest := v[i+3:]
-		if j := strings.IndexByte(rest, '/'); j < 0 || len(rest)-j < 20 {
-			return false // plain URL without credentials
-		}
-	}
-	n := map[rune]float64{}
-	total := 0.0
-	for _, r := range v {
-		n[r]++
-		total++
-	}
-	h := 0.0
-	for _, c := range n {
-		h -= c / total * math.Log2(c/total)
-	}
-	return h >= 3
-}
-
-func longestLine(v string) string {
-	best := ""
-	for _, l := range strings.Split(v, "\n") {
-		if l = strings.TrimSpace(l); len(l) > len(best) {
-			best = l
-		}
-	}
-	return best
-}
-
 func cmdScan(args []string) {
 	c := newScoped()
-	var history bool
+	var history, staged, hook, ai bool
 	c.opt(&history, "history", "", "also everything that was ever committed")
+	c.opt(&staged, "staged", "", "only what the next commit would add. Fast, made for a git hook")
+	c.opt(&hook, "hook", "", "check every commit from now on: installs a git hook in this repository")
+	c.opt(&ai, "ai", "", "the settings files of AI tools, here and in your home folder")
 	c.none(args)
-	p := c.project()
-	meta := p.detail()
-	values := map[string]string{} // value -> label
-	for _, e := range meta.rows("envs") {
-		env := e.str("slug")
-		if !e.is("can_read") {
-			note("no access to %s, its values are not checked", env)
-			continue
-		}
-		services := []string{""}
-		for _, s := range meta.rows("services") {
-			services = append(services, s.str("name"))
-		}
-		for _, svc := range services {
-			m, _ := p.export(env, svc, false)
-			for _, k := range mapKeys(m) {
-				v := longestLine(m[k]) // files are searched line by line
-				if _, seen := values[v]; !seen && looksSecret(v) {
-					values[v] = k + " (" + env + ")"
-				}
-			}
-		}
+	if n := len(slices.DeleteFunc([]bool{history, staged, hook, ai}, func(b bool) bool { return !b })); n > 1 {
+		misuse("choose one of --history, --staged, --hook and --ai")
 	}
+	switch {
+	case hook:
+		installHook()
+		return
+	case staged:
+		scanStaged(c)
+		return
+	case ai:
+		scanAI(c)
+		return
+	}
+	p := c.project()
+	values := p.secretValues()
 	git := func(a ...string) *exec.Cmd {
 		cmd := git(p.root, a...)
 		cmd.Stderr = os.Stderr
@@ -115,23 +78,12 @@ func cmdScan(args []string) {
 		check(cmd.Wait())
 	} else {
 		// tracked files plus new files that aren't ignored, i.e. everything that could be committed
-		b, err := git("ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
-		if err != nil {
-			fail("envx scan must run inside a git repository")
-		}
-		for _, f := range strings.Split(string(b), "\x00") {
-			full := filepath.Join(p.root, f)
-			st, err := os.Lstat(full)
-			if f == "" || err != nil || !st.Mode().IsRegular() || st.Size() > 5<<20 {
-				continue
-			}
-			data, err := os.ReadFile(full)
-			if err != nil {
-				continue
-			}
+		if !repoFiles(p.root, func(string) bool { return true }, func(f string, data []byte) {
 			for i, line := range bytes.Split(data, []byte("\n")) {
 				report(fmt.Sprintf("%s:%d", f, i+1), line)
 			}
+		}) {
+			fail("envx scan must run inside a git repository")
 		}
 	}
 	if hits > 0 {
@@ -139,4 +91,31 @@ func cmdScan(args []string) {
 		exit(1)
 	}
 	fmt.Printf("No leaks found (%s checked).\n", plural(len(values), "value"))
+}
+
+// secretValues reads everything this person may read that is worth looking for: value -> where it belongs.
+func (p *project) secretValues() map[string]string {
+	meta := p.detail()
+	values := map[string]string{} // value -> label
+	for _, e := range meta.rows("envs") {
+		env := e.str("slug")
+		if !e.is("can_read") {
+			note("no access to %s, its values are not checked", env)
+			continue
+		}
+		services := []string{""}
+		for _, s := range meta.rows("services") {
+			services = append(services, s.str("name"))
+		}
+		for _, svc := range services {
+			m, _ := p.export(env, svc, false)
+			for _, k := range mapKeys(m) {
+				v := dotenv.LongestLine(m[k]) // files are searched line by line
+				if _, seen := values[v]; !seen && dotenv.LooksSecret(v) {
+					values[v] = k + " (" + env + ")"
+				}
+			}
+		}
+	}
+	return values
 }

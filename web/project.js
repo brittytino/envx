@@ -43,7 +43,7 @@ async function pageProject(org, proj, tab, query) {
 
   const base = `/orgs/${enc(org)}/projects/${enc(proj)}/secrets`;
   const scopeOf = (it) => (it.scope === 'shared' ? '' : it.scope);
-  const after = () => reload().then(pending);
+  const after = () => reload().then(() => { pending(); gaps(); });
 
   async function reload() {
     if (!curEnv.can_read) return void list.replaceChildren(locked());
@@ -246,6 +246,12 @@ async function pageProject(org, proj, tab, query) {
       }, 'primary')]);
   }
 
+  const needed = h('div');
+  const gaps = async () => {
+    let g; try { g = await api('GET', `${base}/check?env=${enc(curEnv.slug)}&service=${enc(svc)}`); } catch { return; } // hidden names: nothing to say
+    const bad = Object.entries(g.wrong);
+    needed.replaceChildren(...(g.missing.length || bad.length ? [h('p', { class: 'live-note small need' }, icon('warn'), h('span', null, g.missing.length ? ['The code needs ', g.missing.map((k, i) => [i ? ', ' : '', canSend(curEnv) ? h('button', { type: 'button', class: 'linkish mono', onclick: () => editModal(null, false, k) }, k) : h('b', { class: 'mono' }, k)]), `, and ${curEnv.name} doesn’t have ${g.missing.length === 1 ? 'it' : 'them'}. `] : null, bad.map(([k, why]) => `${k} ${why}. `)))] : []));
+  };
   const toolbar = h('div', { class: 'row bar' + (curEnv.can_read ? '' : ' shut') },
     serviceSelect(meta, svc, (s) => nav(curEnv.slug, s)), h('div', { class: 'grow' }, search),
     btn('Copy all', async () => copy(await api('GET', `${base}/export?env=${enc(curEnv.slug)}&service=${enc(svc)}&format=env&personal=0`), 'Copied as a .env file'), '', 'copy', { title: 'Copy everything as a .env file', disabled: !curEnv.can_read }),
@@ -255,7 +261,7 @@ async function pageProject(org, proj, tab, query) {
   mount(layout(org, ...projectHead(org, proj, meta, ''), steps,
     curEnv.temporary ? h('p', { class: 'live-note small' }, `You have temporary access to ${curEnv.name}. It ends by itself.`) : null,
     isLive(curEnv) ? h('p', { class: 'live-note small' }, curEnv.name + ' is what your customers use. ', curEnv.approval ? 'Changes wait for a second person.' : rank(meta.role) >= rank('admin') && !meta.org.personal ? [linkTo(`/o/${org}/p/${proj}/settings`, 'Turn on approval'), ' so a second person checks every change.'] : null) : null,
-    toolbar, list,
+    toolbar, needed, list,
     meta.services.length && !svc ? h('p', { class: 'muted small' }, 'Shared variables apply to every service. A service can override any of them.') : null));
   // drop a .env anywhere on the page
   if (canSend(curEnv) && curEnv.can_read) {
@@ -264,7 +270,7 @@ async function pageProject(org, proj, tab, query) {
     page.addEventListener('dragleave', (e) => { if (!e.relatedTarget) list.classList.remove('drop'); });
     page.addEventListener('drop', async (e) => { e.preventDefault(); list.classList.remove('drop'); const f = e.dataTransfer.files[0]; if (f) f.size > 1e6 ? toast('That file is too large for a .env', true) : importModal(await f.text()); });
   }
-  await reload(); pending();
+  await reload(); pending(); gaps();
   const add = query.get('add'), edit = query.get('edit');
   if (add || edit) history.replaceState(null, '', '#' + at(curEnv.slug, svc));
   if (add && canSend(curEnv)) editModal(null, false, add);
@@ -287,20 +293,43 @@ function askModal(org, proj, meta, env) {
 }
 
 // ---------- compare ----------
+const KINDS = { url: 'an address', number: 'a number', bool: 'true or false', json: 'JSON' };
+// What the code needs: envx warns when it is missing, and waits with starting a deployment.
+function ruleModal(base, meta, svc, key, s, done) {
+  const own = s && s.scope === (svc || 'shared'), all = h('input', { type: 'checkbox', checked: !!s && s.required.includes('*'), onchange: () => { for (const [e, b] of boxes) b.disabled = all.checked || !e.can_write; } });
+  const boxes = meta.envs.map((e) => [e, h('input', { type: 'checkbox', checked: !!s && s.required.includes(e.slug), disabled: all.checked || !e.can_write })]);
+  all.disabled = !meta.envs.every((e) => e.can_write);
+  const kind = pick([['', 'Anything'], ...Object.entries(KINDS)], s?.kind || ''), about = h('input', { value: s?.about || '', maxlength: 300, placeholder: 'Payments. Ask Maya for access' }), example = h('input', { value: s?.example || '', maxlength: 200, placeholder: 'https://api.example.com', class: 'mono', spellcheck: 'false' });
+  const put = (v, msg) => async () => { await api('PUT', base + '/specs', { service: svc, specs: [{ key, about: '', kind: '', example: '', required: [], ...v() }] }); close(); toast(msg); done(); };
+  const close = modal('What the code needs: ' + key, h('div', null, h('fieldset', { class: 'plain' }, h('legend', null, 'Required in'), check('Every environment', all), boxes.map(([e, b]) => check(e.name, b))),
+    s?.hidden ? h('p', { class: 'muted small' }, 'It is also required in an environment that you can’t open. That stays.') : null,
+    field('The value has to be', kind), field('What is it for?', about), field('Example', example, 'Goes into .env.example. Never a real secret: everybody in the project sees it.'),
+    svc ? h('p', { class: 'muted small' }, `This rule is only for ${svc}.`) : null),
+  (c) => [own ? btn('Remove the rule', put(() => ({}), 'Rule removed'), 'danger') : null, h('span', { class: 'spacer' }), h('button', { type: 'button', onclick: c }, 'Cancel'),
+    btn('Save', put(() => ({ required: all.checked ? ['*'] : boxes.filter(([, b]) => b.checked).map(([e]) => e.slug), kind: kind.value, about: about.value, example: example.value }), 'Saved'), 'primary')]);
+}
+
 async function pageCompare(org, proj, meta, query) {
   const svc = query.get('svc') || '';
-  const d = await api('GET', `/orgs/${enc(org)}/projects/${enc(proj)}/secrets/drift?service=${enc(svc)}`);
+  const base = `/orgs/${enc(org)}/projects/${enc(proj)}`;
+  const [d, { specs, can_edit }] = await Promise.all([api('GET', `${base}/secrets/drift?service=${enc(svc)}`), api('GET', `${base}/specs?service=${enc(svc)}`)]);
+  const rule = Object.fromEntries(specs.map((s) => [s.key, s])), needs = (k, e) => !!rule[k] && (rule[k].required.includes('*') || rule[k].required.includes(e));
+  for (const s of specs) if (!d.keys.some((k) => k.key === s.key)) d.keys.push({ key: s.key, present: {} }); // required, and nowhere yet
+  d.keys.sort((x, y) => x.key < y.key ? -1 : 1);
+  const gaps = d.keys.reduce((n, k) => n + d.envs.filter((e) => needs(k.key, e) && !k.present[e]).length, 0), again = stay(() => pageCompare(org, proj, meta, query));
   const missing = d.keys.filter((k) => d.envs.some((e) => !k.present[e]));
   const only = query.get('only') === '1', by = Object.fromEntries(meta.envs.map((e) => [e.slug, e]));
   const url = (o, s) => `/o/${org}/p/${proj}/compare?svc=${enc(s ?? svc)}` + (o ? '&only=1' : '');
   const cell = (k, e) => k.present[e] ? h('td', { class: 'yes' }, icon('check'), h('span', { class: 'sr' }, 'set'))
-    : h('td', null, by[e] && canSend(by[e]) ? h('a', { class: 'add', href: `#/o/${org}/p/${proj}?env=${enc(e)}&svc=${enc(svc)}&add=${enc(k.key)}`, 'aria-label': `Add ${k.key} to ${by[e].name}` }, 'Add') : h('span', { class: 'no' }, 'missing'));
+    : h('td', { class: needs(k.key, e) ? 'gap' : null }, by[e] && canSend(by[e]) ? h('a', { class: 'add', href: `#/o/${org}/p/${proj}?env=${enc(e)}&svc=${enc(svc)}&add=${enc(k.key)}`, 'aria-label': `Add ${k.key} to ${by[e].name}` }, needs(k.key, e) ? 'Add, required' : 'Add') : h('span', { class: 'no' }, needs(k.key, e) ? 'required' : 'missing'));
+  const said = (s) => [s.required.length ? 'required ' + (s.required.includes('*') ? 'everywhere' : 'in ' + s.required.map((e) => by[e]?.name || e).join(', ')) : '', KINDS[s.kind], s.about].filter(Boolean).join(' · ');
+  const name = (k) => { const s = rule[k.key], text = s && h('span', { class: 'muted small rulenote' }, said(s)); return can_edit ? h('button', { type: 'button', class: 'rulebtn', title: 'Say what the code needs', onclick: () => ruleModal(base, meta, svc, k.key, s, again) }, h('span', null, k.key), text || h('span', { class: 'small rulenote hint' }, 'Set a rule')) : h('div', null, k.key, text); };
   const grid = d.keys.length ? h('div', { class: 'scroll' }, h('table', { class: 'matrix' },
     h('thead', null, h('tr', null, h('th', null, 'Variable'), d.envs.map((e) => h('th', null, by[e] ? by[e].name : e)))),
-    h('tbody', null, (only ? missing : d.keys).map((k) => h('tr', null, h('td', null, k.key), d.envs.map((e) => cell(k, e)))))))
+    h('tbody', null, (only ? missing : d.keys).map((k) => h('tr', null, h('td', null, name(k)), d.envs.map((e) => cell(k, e)))))))
     : h('div', { class: 'blank' }, h('h2', null, 'Nothing to compare yet'), h('p', null, 'Add variables to one environment and gaps in the others show up here.'));
   mount(layout(org, ...projectHead(org, proj, meta, 'compare'),
-    h('div', { class: 'row bar' }, h('p', { class: 'grow muted' }, !d.keys.length ? '' : missing.length ? `${plural(missing.length, 'variable')} missing somewhere. Values can differ, names shouldn’t.` : 'Every environment has the same names.'),
+    h('div', { class: 'row bar' }, h('p', { class: 'grow muted' }, !d.keys.length ? '' : missing.length ? `${plural(missing.length, 'variable')} missing somewhere. Values can differ, names shouldn’t.` : 'Every environment has the same names.', gaps ? h('b', { class: 'warned' }, ` ${plural(gaps, 'required value')} missing.`) : null),
       missing.length ? h('label', { class: 'check', style: 'margin:0' }, h('input', { type: 'checkbox', checked: only, onchange: (e) => go(url(e.target.checked)) }), 'Only missing') : null, serviceSelect(meta, svc, (s) => go(url(only, s)), 'Shared only')),
     grid));
 }
@@ -338,7 +367,7 @@ async function pageChanges(org, proj, meta) {
 async function pageHistory(org, proj, meta, query) {
   const base = `/orgs/${enc(org)}/projects/${enc(proj)}/secrets`, svc = query.get('svc') || '';
   const env = meta.envs.find((e) => e.slug === query.get('env')) || meta.envs.find((e) => e.can_read) || meta.envs[0];
-  const nav = (e, s) => go(`/o/${org}/p/${proj}/history?env=${enc(e)}&svc=${enc(s)}`), again = () => pageHistory(org, proj, meta, query);
+  const nav = (e, s) => go(`/o/${org}/p/${proj}/history?env=${enc(e)}&svc=${enc(s)}`), again = stay(() => pageHistory(org, proj, meta, query));
   const box = h('div');
   mount(layout(org, ...projectHead(org, proj, meta, 'history'), h('div', { class: 'flow' }, envSteps(meta.envs, env, (e) => nav(e, svc))), h('div', { class: 'row bar' }, serviceSelect(meta, svc, (s) => nav(env.slug, s))), box));
   if (!env.can_read) return void box.replaceChildren(h('div', { class: 'blank' }, h('h2', null, env.name + ' is locked'), h('p', null, `Only ${env.read_role}s can see its history.`)));

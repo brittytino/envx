@@ -74,13 +74,19 @@ const enc = encodeURIComponent;
 const plural = (n, w, many) => n + ' ' + (n === 1 ? w : many || w + 's');
 const num = (n) => Number(n || 0).toLocaleString();
 
+// Draws a page again after a change, unless the person has gone to another page meanwhile.
+const stay = (draw) => { const page = S.page; return (...a) => page === S.page ? draw(...a) : undefined; };
+
 // ---------- talking to the server ----------
 async function api(method, path, body) {
   const opt = { method, headers: { 'X-Requested-With': 'envx' }, credentials: 'same-origin' };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  // An answer for a page that was left meanwhile must not draw that page over the new one: its code stops here.
+  const page = S.page, gone = () => method === 'GET' && page !== S.page && !/^\/(me|config)$|\/inbox$/.test(path), never = new Promise(() => {});
   let r;
-  try { r = await fetch('/api' + path, opt); } catch { throw new Error('Can’t reach the server. Check your connection and try again.'); }
+  try { r = await fetch('/api' + path, opt); } catch { if (gone()) return never; throw new Error('Can’t reach the server. Check your connection and try again.'); }
   const text = await r.text();
+  if (gone()) return never;
   let data; try { data = JSON.parse(text); } catch { data = text; }
   if (r.status === 401 && !path.startsWith('/auth/')) {
     S.me = null;
@@ -113,7 +119,6 @@ async function copy(text, label) {
 const secretLike = (k, v) => v.length > 5 && (/(SECRET|TOKEN|PASS|PWD|PRIVATE|CREDENTIAL|SALT|API_?KEY|ACCESS_?KEY|_KEY$|^KEY$|DSN|WEBHOOK)/i.test(k) && !/(PUBLIC|PUBLISHABLE)/i.test(k) || /:\/\/[^\s/@]*:[^\s/@]+@/.test(v));
 // 32 random bytes, in letters that are safe in URLs, shells and .env files.
 const randomValue = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const isLive = (e) => ['main', 'production', 'prod', 'live'].includes(e.slug);
 
 // ---------- times ----------
 function ago(ts) {

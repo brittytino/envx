@@ -4,4 +4,4 @@ package brand
 const Name = "envx"
 
 // Version is overridden at release time with -ldflags "-X …/brand.Version=…".
-var Version = "0.4.0"
+var Version = "0.5.0"

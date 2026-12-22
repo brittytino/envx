@@ -32,3 +32,15 @@ func runCommand(args, env []string) {
 		runFailed(args[0], err, errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist))
 	}
 }
+
+func passSignals(*os.Process) (stop func()) {
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		for range sig {
+		}
+	}()
+	return func() { signal.Stop(sig) }
+}
+
+func exitStatus(st *os.ProcessState) int { return st.ExitCode() }

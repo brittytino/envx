@@ -528,6 +528,10 @@ func (a *App) handleSecretsExport(w http.ResponseWriter, r *http.Request, p *Pri
 	if err := a.auditUse(p, sc, "secrets.pull", "pull", fmt.Sprintf("%d keys", len(m))+detail); err != nil {
 		return err
 	}
+	if gaps, err := a.gaps(sc, m); err == nil { // so that `envx run` can warn without asking again
+		w.Header().Set("X-Envx-Missing", headerNames(gaps.Missing))
+		w.Header().Set("X-Envx-Wrong", headerNames(gaps.wrongNames()))
+	}
 	switch q.Get("format") {
 	case "json":
 		writeJSON(w, 200, m)

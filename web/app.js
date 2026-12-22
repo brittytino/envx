@@ -2,6 +2,7 @@
 /* Which page to show. Loaded last, after all pages are defined. */
 
 async function route() {
+  S.page = (S.page || 0) + 1;
   document.querySelectorAll('.overlay').forEach((o) => o.remove()); // a dialog belongs to the page it was opened on
   let org = null;
   try {

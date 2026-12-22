@@ -58,6 +58,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write # both for the signed build proof
+      attestations: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -75,12 +77,22 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      - id: push
+        uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          sbom: true
           build-args: VERSION=${{ github.ref_name }}
           tags: |
             ghcr.io/${{ github.repository }}:latest
             ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*

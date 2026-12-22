@@ -946,6 +946,9 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	a.routesSetup(mux)
 	a.routesApps(mux)
 	a.routesHosting(mux)
+	a.routesIncidents(mux)
+	a.routesSpecs(mux)
+	a.routesVault(mux)
 	a.mux = mux
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, errNotFound) })

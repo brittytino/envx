@@ -20,14 +20,18 @@ envx run -- npm run dev        # variables are injected; nothing is written to d
 - **dev → stage → main.** Every project starts with the three environments your branches already follow. `envx promote dev stage` moves new variables forward, and `main` is for admins only.
 - **Personal or team.** Every account gets a personal workspace for hobby projects; create organizations for teams, with roles and invites.
 - **Monorepo-native.** One repo → many services. Shared variables apply everywhere; each service overrides what it needs. `cd apps/api && envx run -- …` picks the right service automatically.
-- **Private repos just work.** Secrets never live in git. The only file you commit is `.envx.json` (server, org, project, service paths — no secrets). envx never reads your code.
+- **Private repos just work.** Secrets never live in git. The only file you commit is `.envx.json` (server, org, project, service paths — no secrets). Your code stays with you: only the optional commit check sends lines, and only to your own server.
 - **Safe by default.** AES-256-GCM encryption, per-environment access (developers can't read main), version history with rollback, audit log, scoped read-only tokens for CI.
 - **GitHub-native.** Sign in with GitHub, `envx login` with one click, and sync variables into **GitHub Actions secrets** (repos or environments, private repos included) — see [docs/GITHUB.md](docs/GITHUB.md).
 - **Straight to where your app runs.** envx updates Vercel, Netlify, Render, Railway, Fly.io, Heroku, Cloudflare Workers, AWS Parameter Store and Google Secret Manager whenever a variable changes — see [docs/HOSTING.md](docs/HOSTING.md).
 - **Works with Claude.** Ask it what is missing in main, or let it create a new secret. It sees names, not values, unless you allow it — see [docs/CLAUDE-CONNECTOR.md](docs/CLAUDE-CONNECTOR.md).
 - **Safe changes.** Turn on approval for main: any member can propose a change, and an admin says yes. Get Slack/Discord/webhook notifications, and roll back any variable.
 - **`${REFERENCES}`** between variables: `DATABASE_URL=postgres://${DB_USER}@${DB_HOST}/app`. Write `$${X}` for a literal `${X}`.
-- **Leak scanner.** `envx scan --history` finds your *real* secret values in the repo and its git history.
+- **Nothing forgotten.** Say which variables the code needs. envx warns before you run, and holds a deployment while one is missing. `envx check -e main` also finds names that the code reads and nobody added.
+- **"Our provider was hacked."** One click lists everything envx sent there, and shows what you have replaced so far.
+- **Leaks stopped early.** `envx scan --hook` checks every commit for your *real* secret values; `envx scan --history` checks the past.
+- **Careful with AI tools.** When Claude Code, Cursor and others run `envx run`, secrets in the output are replaced by their names. `envx scan --ai` finds keys in the settings of such tools.
+- **Coolify, Dokploy, External Secrets.** Anything that reads from HashiCorp Vault can read from envx — see [docs/HOSTING.md](docs/HOSTING.md#coolify-dokploy-and-kubernetes).
 - **Your own values in dev.** Point `DATABASE_URL` at your laptop with `envx personal set`, without changing it for anybody else.
 - **Accounts done properly.** Two-factor sign-in with recovery codes, device list, password reset by e-mail.
 - **Mobile friendly.** The web UI is an installable PWA — check or fix a variable from your phone.
@@ -49,6 +53,7 @@ Things that usually sit behind an enterprise plan. Here they are part of the one
 | **Single sign-on** | OpenID Connect: Okta, Entra ID, Google Workspace, Keycloak… with groups |
 | **CI without tokens** | GitHub Actions and GitLab prove who they are. Nothing to store or leak |
 | **Records** | Searchable log with a tamper check, live stream to your log system, access reviews, evidence ZIP for auditors |
+| **Breaches** | A provider was hacked: what did it have, and what is replaced |
 | **Mistakes** | 30-day trash, and restoring an environment to any moment |
 | **Operations** | Checked daily backups, restore, key rotation, Prometheus metrics, readiness check |
 
@@ -117,7 +122,10 @@ envx run -- npm run dev
 | `envx services add api apps/api` | Register a monorepo service |
 | `envx token create --name ci -e main -s api` | Read-only token for CI / servers |
 | `envx invite teammate@co.com --role member` | Invite link for an organization |
-| `envx scan [--history]` | Find real secret values committed to this repo (exit code 1 if any) |
+| `envx check [-e main]` | Is everything there that the code needs? (exit code 1 if not) |
+| `envx require KEY --in main` | Say that the code needs a variable |
+| `envx example [--format ts]` | Write `.env.example`, or TypeScript types, with names and no values |
+| `envx scan [--history \| --hook \| --ai]` | Find real secret values in this repo, stop them at the commit, or find them in AI tools' settings |
 | `envx changes [show \| approve \| reject <id>]` | Review changes to environments that need approval |
 | `envx login` | Sign in: your browser opens, you say yes. Over SSH it shows a short code instead |
 | `envx github connect \| add \| sync \| status` | Sync variables to GitHub Actions secrets |
@@ -167,7 +175,7 @@ envx only ever updates or deletes secrets it created itself. Full guide: [docs/G
 
 ```yaml
 - uses: actions/checkout@v5
-- uses: brittytino/envx@v0.4.0      # installs the CLI, exports the variables, masks them in logs
+- uses: brittytino/envx@v0.5.0      # installs the CLI, exports the variables, masks them in logs
   with:
     server: https://env.example.com
     token: ${{ secrets.ENVX_TOKEN }}
@@ -223,6 +231,17 @@ Each environment has a minimum *read* role and *write* role. Defaults: `dev` rea
 On the server itself: `envx admin help`. For example `reset-password <email>`, `backup <file>` (safe while running), `verify`, `restore`, `rotate-key`, `test-email <address>`.
 
 CLI: `ENVX_SERVER`, `ENVX_TOKEN`, `ENVX_PROJECT` (`org/project`), `ENVX_ENV`, `ENVX_SERVICE`.
+
+## Check what you download
+
+Releases from v0.5.0 on carry a signed proof that GitHub built them from this repository:
+
+```bash
+gh attestation verify envx-linux-amd64 --repo brittytino/envx
+gh attestation verify oci://ghcr.io/brittytino/envx:v0.5.0 --repo brittytino/envx
+```
+
+Found a security problem? [SECURITY.md](SECURITY.md).
 
 ## Develop
 

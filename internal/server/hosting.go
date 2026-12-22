@@ -274,6 +274,9 @@ func (a *App) syncHostTarget(ctx context.Context, t *hostTarget, out *outcome) e
 		t.DeployDue = true
 	}
 	if t.DeployDue && t.Deploy && refused == nil {
+		if err := a.readyToDeploy(t); err != nil {
+			return err
+		}
 		if err := a.startDeploy(ctx, t, place); err != nil {
 			return fmt.Errorf("the variables are there, but the new deployment could not be started: %w", err)
 		}
@@ -389,6 +392,7 @@ func (a *App) startDeploy(ctx context.Context, t *hostTarget, place hosting.Plac
 func (a *App) judgeHosting(ctx context.Context, t *hostTarget, ok string, err error) verdict {
 	v := verdict{status: ok, fails: t.Fails}
 	var e *hosting.Error
+	var held *errHeld
 	switch {
 	case err == nil:
 		if v.fails = 0; t.Fails > 0 {
@@ -396,6 +400,11 @@ func (a *App) judgeHosting(ctx context.Context, t *hostTarget, ok string, err er
 		}
 	case errors.Is(err, errPaused), ctx.Err() != nil:
 		v.status, v.pending = t.Status, true
+	case errors.As(err, &held): // nothing failed. A new value or a changed rule starts it again
+		v.fails, v.status = 0, "held: "+clip(held.msg, 500)
+		if t.Status != v.status {
+			v.news = "held"
+		}
 	case errors.As(err, &e) && e.Wait > 0:
 		v.pending, v.retryAt = true, untilUnix(e.Wait)
 		v.status = "waiting: " + e.Provider + " asked for a pause until " + time.Unix(v.retryAt, 0).UTC().Format("15:04") + " UTC"
@@ -416,6 +425,8 @@ func (a *App) hostingEvent(t *hostTarget, sc *scopeCtx, out *outcome, v verdict,
 	name := hosting.Find(t.Provider).Name
 	action, detail := "hosting.sync", name+": "+out.String()
 	switch {
+	case v.news == "held":
+		action, detail = "hosting.sync.held", name+": "+clip(err.Error(), 400)
 	case v.news == "failed":
 		action, detail = "hosting.sync.failed", name+": "+clip(err.Error(), 400)
 	case v.news == "recovered":
@@ -456,7 +467,9 @@ func (a *App) tellHosting(t *hostTarget, sc *scopeCtx, v verdict) {
 		return
 	}
 	var n int // one cause, like an expired token, is one message
-	if v.news == "failed" {
+	if v.news == "held" {
+		n = 0
+	} else if v.news == "failed" {
 		a.db.QueryRow(`SELECT COUNT(*) FROM hosting_targets WHERE hosting_id=? AND id<>? AND fails>0 AND last_status=?`, t.HostingID, t.ID, v.status).Scan(&n)
 	} else {
 		a.db.QueryRow(`SELECT COUNT(*) FROM hosting_targets WHERE hosting_id=? AND id<>? AND fails>0`, t.HostingID, t.ID).Scan(&n)
@@ -468,7 +481,12 @@ func (a *App) tellHosting(t *hostTarget, sc *scopeCtx, v verdict) {
 	ev := newEvent(&Principal{}, sc.acc.Org.ID, sc.acc.Proj.ID, "hosting.sync."+v.news, scopeLabel(sc), name)
 	ev.Actor, ev.Project = "envx", sc.acc.Proj.Slug
 	subject, body := where+" reaches "+name+" again", fmt.Sprintf("envx sends %s to %s again. Nothing is left to do.\n", where, name)
-	if v.news == "failed" {
+	if v.news == "held" {
+		reason := strings.TrimPrefix(v.status, "held: ")
+		ev.Detail = name + ": " + reason
+		subject = where + " waits for a variable"
+		body = fmt.Sprintf("%s has the variables of %s, but %s.\n\nAdd the variable, and envx starts the deployment by itself. If the code doesn't need it, change the rule on the Compare page.\n", name, where, reason)
+	} else if v.news == "failed" {
 		reason := strings.TrimPrefix(v.status, "error: ")
 		ev.Detail = name + ": " + reason
 		subject = where + " could not be sent to " + name
@@ -501,6 +519,9 @@ func (a *App) removeHostTarget(ctx context.Context, t *hostTarget, sc *scopeCtx)
 	a.save(ev, func(tx *sql.Tx) error {
 		if err != nil {
 			_, err := tx.Exec(`UPDATE hosting_targets SET last_status=?,fails=?,retry_at=?,last_sync_at=? WHERE id=?`, v.status, v.fails, v.retryAt, now(), t.ID)
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM sent_vars WHERE target_id=?`, t.ID); err != nil { // it is gone there
 			return err
 		}
 		return forgetHosting(tx, t.ID, t.HostingID)

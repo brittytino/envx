@@ -4,11 +4,11 @@
 const CONSOLE = [
   ['', [['', 'Overview']]],
   ['People', [['people', 'People'], ['groups', 'Groups'], ['access', 'Who can open what'], ['temporary', 'Temporary access']]],
-  ['Security', [['rules', 'Rules'], ['tokens', 'Access tokens'], ['due', 'Values to replace'], ['reviews', 'Access reviews']]],
+  ['Security', [['rules', 'Rules'], ['tokens', 'Access tokens'], ['due', 'Values to replace'], ['breaches', 'Breaches'], ['reviews', 'Access reviews']]],
   ['Records', [['activity', 'Activity']]],
   ['Setup', [['integrations', 'Integrations'], ['trash', 'Trash'], ['settings', 'Settings']]],
 ];
-const PERSONAL = ['', 'tokens', 'due', 'activity', 'integrations', 'trash']; // a personal workspace has no team to manage
+const PERSONAL = ['', 'tokens', 'due', 'breaches', 'activity', 'integrations', 'trash']; // a personal workspace has no team to manage
 
 function sideNav(groups, base, active, label) {
   return [h('nav', { class: 'side', 'aria-label': label }, groups.map(([g, items]) => h('div', null, g ? h('p', { class: 'muted small' }, g) : null, items.map(([k, t]) => h('a', { href: '#' + base + (k ? '/' + k : ''), class: k === active ? 'on' : '', 'aria-current': k === active ? 'page' : null }, t))))),
@@ -24,7 +24,7 @@ const adm = (org, p) => `/o/${org}/admin/${p}`;
 
 async function pageConsole(org, tab, id, query) {
   if (!isOrgAdmin(org)) return go(`/o/${org}/people`);
-  const pages = { '': pageOverview, people: id ? pagePerson : pageMembers, groups: pageGroups, access: pageAccess, temporary: pageTemporary, rules: pageRules, tokens: pageTokens, due: pageDue, reviews: id ? pageReview : pageReviews, activity: pageActivity, integrations: pageIntegrations, trash: pageTrash, settings: pageOrgSettings };
+  const pages = { '': pageOverview, people: id ? pagePerson : pageMembers, groups: pageGroups, access: pageAccess, temporary: pageTemporary, rules: pageRules, tokens: pageTokens, due: pageDue, breaches: id ? pageBreach : pageBreaches, reviews: id ? pageReview : pageReviews, activity: pageActivity, integrations: pageIntegrations, trash: pageTrash, settings: pageOrgSettings };
   return pages[tab] ? pages[tab](org, id, query) : go(`/o/${org}/admin`);
 }
 
@@ -57,7 +57,7 @@ async function pageOverview(org, _, query) {
 
 // ---------- people ----------
 async function pageMembers(org, _, query) {
-  const d = await api('GET', `/orgs/${enc(org)}`), again = () => pageMembers(org, _, query);
+  const d = await api('GET', `/orgs/${enc(org)}`), again = stay(() => pageMembers(org, _, query));
   const find = h('input', { type: 'search', id: 'find', placeholder: 'Find a person', 'aria-label': 'Find a person', oninput: () => draw() });
   const idle = (m) => Date.now() / 1000 - m.last_active > 90 * 86400;
   const show = pick([['', 'Everyone'], ['no2fa', 'Without two-factor'], ['idle', 'Not active for 90 days'], ['guest', 'Guests'], ['admin', 'Admins and owners']], query.get('show') || '', { 'aria-label': 'Show', onchange: () => draw() });
@@ -102,7 +102,7 @@ async function inviteModal(org, d, done) {
 }
 
 async function pagePerson(org, id, query) {
-  const d = await api('GET', `/orgs/${enc(org)}/members/${enc(id)}`), m = d.person, again = () => pagePerson(org, id, query), self = m.id === S.me.user.id;
+  const d = await api('GET', `/orgs/${enc(org)}/members/${enc(id)}`), m = d.person, again = stay(() => pagePerson(org, id, query)), self = m.id === S.me.user.id;
   const fact = (k, ...v) => h('div', null, h('dt', null, k), h('dd', null, ...v));
   const HOW = { password: 'password', github: 'GitHub', sso: 'single sign-on' };
   const places = Object.entries(d.seen.reduce((o, x) => { const k = `${x.project} · ${x.env} · ${x.service}`; (o[k] ||= []).push(x); return o; }, {}));
@@ -133,7 +133,7 @@ function offboard(org, d) {
 
 // ---------- groups ----------
 async function pageGroups(org) {
-  const [{ groups }, d] = await Promise.all([api('GET', `/orgs/${enc(org)}/groups`), api('GET', `/orgs/${enc(org)}`)]), again = () => pageGroups(org);
+  const [{ groups }, d] = await Promise.all([api('GET', `/orgs/${enc(org)}/groups`), api('GET', `/orgs/${enc(org)}`)]), again = stay(() => pageGroups(org));
   const edit = (g) => {
     const n = h('input', { value: g ? g.name : '', placeholder: 'Backend', maxlength: 60 }), ext = h('input', { value: g ? g.external : '', placeholder: 'engineering-backend' }), inIt = new Set(g ? g.members.map((m) => m.id) : []);
     const box = d.members.map((m) => { const c = h('input', { type: 'checkbox', checked: inIt.has(m.id), value: m.id }); return { c, el: check(m.name ? `${m.name} (${m.email})` : m.email, c) }; });
@@ -165,7 +165,7 @@ async function pageAccess(org) {
 
 // ---------- temporary access ----------
 async function pageTemporary(org) {
-  const { grants } = await api('GET', `/orgs/${enc(org)}/grants`), again = () => pageTemporary(org), open = grants.filter((g) => ['pending', 'active'].includes(g.status)), old = grants.filter((g) => !open.includes(g));
+  const { grants } = await api('GET', `/orgs/${enc(org)}/grants`), again = stay(() => pageTemporary(org)), open = grants.filter((g) => ['pending', 'active'].includes(g.status)), old = grants.filter((g) => !open.includes(g));
   const rows = (l) => l.map((g) => [h('div', null, h('b', null, g.user), h('div', { class: 'said small' }, g.reason)), `${g.project} · ${g.env}`, g.level === 'write' ? 'read and change' : 'read', g.status === 'active' ? h('div', null, g.emergency ? h('span', { class: 'warned' }, icon('warn'), 'emergency, ') : null, 'ends ' + until(g.expires_at)) : g.status === 'pending' ? `asks for ${plural(g.hours, 'hour')}` : h('div', null, g.status === 'denied' ? 'declined' : g.status === 'revoked' ? 'ended early' : g.status, g.emergency ? ', emergency' : '', h('div', { class: 'muted small' }, g.decided_by ? g.decided_by + ' · ' : '', when(g.decided_at || g.created_at))), h('div', { class: 'row tight' }, grantButtons(org, g, again))]);
   consolePage(org, 'temporary', 'Temporary access', 'People can ask for a locked environment for a few hours. It ends by itself.', null,
     open.length ? table(['Who and why', 'Where', 'Can', 'State', ''], rows(open)) : h('div', { class: 'blank' }, h('h2', null, 'Nobody has temporary access'), h('p', null, 'Developers find “Ask for access” on every environment that is locked for them.')),
@@ -200,7 +200,7 @@ async function pageRules(org) {
 
 // ---------- tokens ----------
 async function pageTokens(org) {
-  const [{ tokens }, trusts] = await Promise.all([api('GET', `/orgs/${enc(org)}/tokens`), api('GET', `/orgs/${enc(org)}/trusts`).then((x) => x.trusts).catch(() => [])]), again = () => pageTokens(org), box = h('div');
+  const [{ tokens }, trusts] = await Promise.all([api('GET', `/orgs/${enc(org)}/tokens`), api('GET', `/orgs/${enc(org)}/trusts`).then((x) => x.trusts).catch(() => [])]), again = stay(() => pageTokens(org)), box = h('div');
   const only = h('input', { type: 'checkbox', onchange: () => draw() }), odd = tokens.filter((t) => t.issues.length).length;
   const draw = () => box.replaceChildren(table(['Token', 'Opens', 'Answers for it', 'Last used', 'Expires', ''], tokens.filter((t) => !only.checked || t.issues.length).map((t) => [h('div', null, h('b', null, t.name), tokenIssues(t)), h('div', null, linkTo(`/o/${org}/p/${t.project}/settings`, t.project), h('div', { class: 'muted small' }, `${t.env || 'every environment'} · ${t.service || 'every service'}`)), t.owner || 'nobody', h('div', null, when(t.last_used), t.last_ip ? h('div', { class: 'muted small' }, t.last_ip) : null), t.expires_at ? until(t.expires_at) : 'never', h('button', { type: 'button', class: 'sm danger', onclick: () => revokeToken(`/orgs/${enc(org)}/tokens/${t.id}`, t, again) }, 'Revoke')]), 'No tokens. Create one in the settings of a project.'));
   draw();
@@ -216,23 +216,80 @@ async function pageDue(org) {
       : h('div', { class: 'blank' }, h('h2', null, 'Nothing to replace'), h('p', null, 'Values land here when somebody who knew them leaves, when a reminder is due, or when they are older than your rules allow.'), linkBtn(adm(org, 'rules'), 'Open rules')));
 }
 
+// ---------- breaches: a provider was broken into, what did it have? ----------
+const left = (b) => b.open ? pill(`${b.open} to replace`, 'red') : pill('all replaced', 'green');
+async function pageBreaches(org) {
+  const { incidents, sources } = await api('GET', `/orgs/${enc(org)}/incidents`);
+  const open = incidents.filter((b) => !b.closed_at), closed = incidents.filter((b) => b.closed_at);
+  const row = (b) => [h('b', null, b.title), `${b.done} of ${plural(b.done + b.open, 'variable')} replaced` + (b.skipped ? `, ${b.skipped} don’t matter` : ''), [b.opened_by + ' · ', when(b.opened_at)], b.closed_at ? h('span', { class: 'muted small' }, 'closed') : left(b), linkBtn(adm(org, 'breaches/' + b.id), 'Open', null, 'sm')];
+  const heads = ['What happened', 'Progress', 'Started by', '', ''], start = btn('Start a list', () => breachModal(org, sources), 'primary', 'plus');
+  consolePage(org, 'breaches', 'Breaches', 'A provider was hacked, or a key leaked. envx lists what they had and shows what you have replaced.', incidents.length ? start : null,
+    incidents.length ? null : h('div', { class: 'blank' }, h('h2', null, 'No breaches'), h('p', null, sources.length ? 'If one of your providers has a security problem, start a list here. envx knows which variables it sent there.' : 'If a service you use has a security problem, start a list here. envx finds the variables by their name.'), start),
+    open.length ? table(heads, open.map(row)) : null,
+    closed.length ? section('Closed', null, null, table(heads, closed.map(row))) : null);
+}
+
+const goneNote = (i) => i.gone ? (i.gone === 'trash' ? ' · in the trash' : ' · deleted in envx') : '';
+const hiddenNote = (n) => n ? h('p', { class: 'muted small' }, `${plural(n, 'variable')} in environments that you can’t open. An owner sees ${n === 1 ? 'its name' : 'their names'}.`) : '';
+function breachModal(org, sources) {
+  const from = pick([...sources.map((s) => [s.id, `${s.name}: everything envx sent there (${s.variables})`]), ['', 'Another service: find variables by name']], sources[0]?.id || '', { onchange: () => look() });
+  const words = h('input', { placeholder: 'stripe', maxlength: 200, spellcheck: 'false', autocapitalize: 'off', oninput: () => { clearTimeout(t); t = setTimeout(look, 350); } });
+  const title = h('input', { placeholder: 'For example: Vercel, December', maxlength: 100 }), note = h('input', { placeholder: 'Link to their announcement', maxlength: 500 });
+  const by = field('Words in the name or note', words, 'Several words find variables with any of them.'), found = h('div', { class: 'found', 'aria-live': 'polite' });
+  let t, n = 0;
+  const ask = (more) => api('POST', `/orgs/${enc(org)}/incidents`, { provider: from.value, words: from.value ? '' : words.value.trim(), ...more });
+  const look = async () => {
+    by.hidden = !!from.value; const mine = ++n; ok.disabled = true;
+    if (!from.value && words.value.trim().length < 2) return found.replaceChildren(h('p', { class: 'muted small' }, 'Type at least two letters.'));
+    try {
+      const { items, hidden } = await ask({ preview: true }); if (mine !== n) return;
+      ok.disabled = !items.length && !hidden; const secret = items.filter((i) => i.secret).length;
+      found.replaceChildren(items.length ? h('div', null, h('p', { class: 'small' }, h('b', null, plural(items.length, 'variable')), secret < items.length ? `, ${secret} of them look secret` : ''),
+        h('ul', { class: 'names' }, items.slice(0, 60).map((i) => h('li', null, h('b', { class: 'mono wrapany' }, i.key), h('span', { class: 'muted small' }, ` ${i.project} · ${i.env} · ${i.service}`, goneNote(i)))), items.length > 60 ? h('li', { class: 'muted small' }, `and ${items.length - 60} more`) : null)) : hidden ? '' : h('p', { class: 'muted small' }, 'No variables found.'), hiddenNote(hidden));
+    } catch (e) { if (mine === n) found.replaceChildren(h('p', { class: 'err' }, e.message)); }
+  };
+  const ok = btn('Start the list', async () => { const r = await ask({ title: title.value, note: note.value }); close(); toast(`${plural(r.variables, 'variable')} to replace`); go(adm(org, 'breaches/' + r.id)); }, 'primary', null, { disabled: true });
+  const close = modal('What happened?', h('div', null, field('Who had a problem?', from), by, found, field('Title', title), field('Note', note, 'The other admins see this.')), (c) => [h('button', { type: 'button', onclick: c }, 'Cancel'), ok]);
+  look();
+}
+
+async function pageBreach(org, id) {
+  const base = `/orgs/${enc(org)}/incidents/${enc(id)}`, { incident: b, items, hidden } = await api('GET', base), again = stay(() => pageBreach(org, id));
+  const mark = (ids, how) => async () => { await api('PATCH', base, { [how]: ids }); again(); };
+  const of = (state) => items.filter((i) => i.state === state), open = of('open').sort((x, y) => y.secret - x.secret), plain = open.filter((i) => !i.secret), total = b.open + b.done;
+  const place = (i) => `${i.project} · ${i.env} · ${i.service}` + goneNote(i), replace = (i) => i.gone ? '' : linkBtn(`/o/${org}/p/${i.project}?env=${enc(i.env)}&svc=${enc(i.service === 'shared' ? '' : i.service)}&edit=${enc(i.key)}`, 'Replace', null, 'sm');
+  const finish = () => b.open ? confirmBox('Close this list?', `${plural(b.open, 'variable')} still ${b.open === 1 ? 'has' : 'have'} the old value. ${b.open === 1 ? 'It stays' : 'They stay'} in “Values to replace”.`, 'Close it', done) : done();
+  const done = async () => { await api('POST', base + '/close'); toast('Closed'); again(); };
+  consolePage(org, 'breaches', b.title, `${b.provider ? 'Everything envx sent there.' : `Variables with “${b.words}” in the name or note.`} Started by ${b.opened_by}, ${ago(b.opened_at)}.`, b.closed_at ? pill('closed', 'gray') : btn('Close the list', finish),
+    b.note ? h('p', { class: 'said wrapany' }, b.note) : null,
+    total ? h('div', { class: 'progress' }, h('progress', { max: total, value: b.done, 'aria-label': 'Replaced' }), h('span', null, `${b.done} of ${total} replaced`)) : null,
+    hiddenNote(hidden),
+    open.some((i) => i.gone) ? h('p', { class: 'muted small' }, 'Some are not in envx any more, but the provider may still have them. Switch the old key off there, then choose “Doesn’t matter”.') : null,
+    open.length ? section('To replace', 'Make a new key at the provider first, save it here, then switch the old one off there.', !b.closed_at && plain.length ? btn(`Skip ${plain.length} that ${plain.length === 1 ? 'isn’t' : 'aren’t'} secret`, () => confirmBox('Skip what doesn’t look secret?', plain.map((i) => i.key).slice(0, 30).join(', ') + (plain.length > 30 ? ' …' : ''), 'Skip them', mark(plain.map((i) => i.id), 'skip'))) : null,
+      table(['Variable', 'Where', '', ''], open.map((i) => [h('b', { class: 'mono wrapany' }, i.key), place(i), i.secret ? '' : h('span', { class: 'muted small' }, 'doesn’t look secret'), h('div', { class: 'row' }, b.closed_at ? null : btn('Doesn’t matter', mark([i.id], 'skip'), 'sm ghost'), replace(i))])))
+      : b.open ? null : h('div', { class: 'blank' }, h('h2', null, 'Everything is replaced'), h('p', null, 'Switch the old keys off at the provider, if you haven’t yet.')),
+    b.done ? section('Replaced', null, null, table(['Variable', 'Where', ''], of('done').map((i) => [h('b', { class: 'mono wrapany' }, i.key), place(i), icon('check')]))) : null,
+    b.skipped ? section('Doesn’t matter', null, null, table(['Variable', 'Where', ''], of('skipped').map((i) => [h('b', { class: 'mono wrapany' }, i.key), place(i), b.closed_at ? '' : btn('Put it back', mark([i.id], 'back'), 'sm')]))) : null);
+}
+
 // ---------- activity ----------
 const ACTS = { 'secrets.pull': 'pulled variables', 'secrets.view': 'opened variables', 'secrets.history': 'looked at old values', 'secrets.update': 'changed variables', 'secrets.import': 'imported variables', 'secrets.rollback': 'restored a variable', 'secrets.restore': 'went back in time', 'secrets.describe': 'edited a note or reminder', 'secrets.forget': 'deleted old versions', 'secrets.personal': 'changed their own values',
   'change.request': 'asked for a change', 'change.approve': 'approved a change', 'change.reject': 'declined a change', 'change.view': 'opened a change', 'member.invite': 'invited', 'member.invite.cancel': 'cancelled an invite', 'member.join': 'joined', 'member.role': 'changed a role', 'member.remove': 'removed a person', 'access.request': 'asked for access', 'access.approve': 'allowed access', 'access.deny': 'declined access', 'access.revoke': 'ended access', 'access.emergency': 'used emergency access',
   'token.create': 'created a token', 'token.revoke': 'revoked a token', 'token.expiring': 'token expires soon', 'trust.create': 'allowed a CI repo', 'trust.delete': 'removed a CI repo', 'project.create': 'created a project', 'project.update': 'changed a project', 'project.delete': 'deleted a project', 'project.access': 'changed who can open a project', 'project.rotate': 'made a new encryption key', 'env.create': 'added an environment', 'env.update': 'changed an environment', 'env.access': 'changed the rules of an environment', 'env.delete': 'deleted an environment', 'service.create': 'added a service', 'service.update': 'changed a service', 'service.delete': 'deleted a service',
+  'incident.open': 'opened a breach list', 'incident.close': 'closed a breach list', 'incident.skip': 'decided what matters after a breach', 'spec.update': 'changed which variables are required',
   'policy.update': 'changed the rules', 'group.create': 'created a group', 'group.update': 'changed a group', 'group.delete': 'deleted a group', 'audit.export': 'exported the log', 'audit.verify': 'checked the log', 'audit.trim': 'deleted old events', 'rotation.due': 'values are due', 'review.start': 'started an access review', 'review.finish': 'finished an access review', 'evidence.export': 'downloaded evidence', 'org.create': 'created the organization', 'org.rename': 'renamed the organization', 'trash.restore': 'restored from the trash', 'trash.purge': 'deleted for good', 'hook.create': 'added a webhook', 'hook.delete': 'removed a webhook',
   'user.login': 'signed in', 'user.login.failed': 'failed to sign in', 'cli.login': 'signed in on a terminal', 'github.connect': 'connected GitHub', 'github.disconnect': 'disconnected GitHub', 'webhook.create': 'added a webhook', 'webhook.delete': 'removed a webhook',
   'trust.refused': 'turned a CI job away', 'trust.use': 'let a CI job in', 'project.key.rotate': 'made a new encryption key', 'review.cancel': 'cancelled an access review', 'review.export': 'downloaded an access review', 'access.export': 'downloaded who can open what', 'org.delete': 'deleted the organization', 'group.sync': 'updated groups from single sign-on',
   'hook.broken': 'a webhook stopped working', 'hook.gap': 'the log stream has a gap', 'hook.lost': 'a message could not be delivered', 'github.sync': 'updated GitHub secrets', 'github.sync.start': 'sent variables to GitHub', 'github.sync.failed': 'could not update GitHub', 'github.sync.recovered': 'GitHub works again', 'github.renamed': 'the GitHub repository moved', 'github.target': 'chose what goes to GitHub', 'github.target.update': 'changed what goes to GitHub', 'github.target.delete': 'stopped copying to GitHub', 'github.cleanup': 'cleaned up in GitHub',
   'user.signup': 'created an account', 'user.session.end': 'signed a device out', 'user.password.change': 'changed their password', 'user.password.reset': 'reset their password', 'user.password.link': 'made a password link', 'user.2fa.enable': 'turned on two-factor', 'user.2fa.disable': 'turned off two-factor', 'user.2fa.reset': 'reset two-factor', 'user.signin.reset': 'reset how somebody signs in', 'user.identity.connect': 'connected a sign-in', 'user.identity.disconnect': 'removed a sign-in',
   'user.admin': 'became server admin', 'user.admin.add': 'made a server admin', 'user.admin.remove': 'took away server admin', 'user.disable': 'disabled an account', 'user.enable': 'enabled an account', 'user.delete': 'deleted an account', 'sso.update': 'changed single sign-on', 'sso.delete': 'turned off single sign-on', 'server.settings': 'changed the server settings', 'server.backup': 'made a backup', 'server.restore': 'restored a backup', 'server.key.rotate': 'made a new master key', 'server.mail': 'changed the e-mail settings', 'server.github_login': 'changed GitHub sign-in',
-  'app.connect': 'connected an app', 'app.disconnect': 'disconnected an app', 'app.revoked': 'an app was cut off', 'hosting.connect': 'connected a hosting provider', 'hosting.disconnect': 'disconnected a hosting provider', 'hosting.token': 'replaced a hosting token', 'hosting.update': 'changed what goes to a provider', 'hosting.replace': 'took over variables at a provider', 'hosting.sync': 'updated a hosting provider', 'hosting.sync.failed': 'could not update a provider', 'hosting.sync.recovered': 'the provider works again' };
+  'app.connect': 'connected an app', 'app.disconnect': 'disconnected an app', 'app.revoked': 'an app was cut off', 'hosting.connect': 'connected a hosting provider', 'hosting.disconnect': 'disconnected a hosting provider', 'hosting.token': 'replaced a hosting token', 'hosting.update': 'changed what goes to a provider', 'hosting.replace': 'took over variables at a provider', 'hosting.sync': 'updated a hosting provider', 'hosting.sync.failed': 'could not update a provider', 'hosting.sync.recovered': 'the provider works again', 'hosting.sync.held': 'a deployment waits for a variable' };
 const eventRows = (events) => events.map((e) => [h('span', { title: exact(e.at) }, ago(e.at)), h('div', null, h('span', null, e.actor === 'envx' ? 'envx itself' : e.actor.replace(/^token:/, 'token ')), e.ip ? h('div', { class: 'muted small' }, e.ip) : null), h('span', { title: e.action }, ACTS[e.action] || e.action), h('div', { class: 'small wrapany' }, e.project ? h('b', null, e.project + ' ') : null, e.target, e.detail ? h('div', { class: 'muted' }, e.detail) : null)]);
 async function pageActivity(org, _, query) {
   const [{ projects }] = await Promise.all([api('GET', `/orgs/${enc(org)}/projects`)]);
   const val = (k) => query.get(k) || '';
   const q = h('input', { type: 'search', id: 'find', placeholder: 'Find a variable, person or place', 'aria-label': 'Find in the log', value: val('q') }), actor = h('input', { type: 'email', placeholder: 'maya@acme.com', value: val('actor') });
-  const what = pick([['', 'Everything'], ['secrets', 'Variables'], ['change', 'Approvals'], ['access', 'Temporary access'], ['member', 'People'], ['group', 'Groups'], ['token', 'Tokens'], ['project', 'Projects'], ['env', 'Environments'], ['policy', 'Rules'], ['user', 'Signing in'], ['github', 'GitHub'], ['trash', 'Trash']], val('action'));
+  const what = pick([['', 'Everything'], ['secrets', 'Variables'], ['change', 'Approvals'], ['access', 'Temporary access'], ['member', 'People'], ['group', 'Groups'], ['token', 'Tokens'], ['project', 'Projects'], ['env', 'Environments'], ['policy', 'Rules'], ['user', 'Signing in'], ['github', 'GitHub'], ['incident', 'Breaches'], ['trash', 'Trash']], val('action'));
   const proj = pick([['', 'Every project'], ...projects.map((p) => [p.slug, p.name])], val('project')), from = h('input', { type: 'date', value: val('from') }), to = h('input', { type: 'date', value: val('to') }), noReads = h('input', { type: 'checkbox', checked: val('reads') === '0' });
   const state = () => { const s = new URLSearchParams(); for (const [k, e] of Object.entries({ q, actor, action: what, project: proj, from, to })) if (e.value.trim()) s.set(k, e.value.trim()); if (noReads.checked) s.set('reads', '0'); return s; };
   const ask = () => { const s = state(); for (const [k, add] of [['from', 0], ['to', 1]]) if (s.get(k)) { const d = new Date(s.get(k) + 'T00:00'); d.setDate(d.getDate() + add); s.set(k, Math.floor(d / 1000)); } return s; };
@@ -267,7 +324,7 @@ async function pageReviews(org) {
     section('Evidence for an audit', 'One ZIP with people, access, tokens, approvals, rules, reviews and the log as CSV files, with a checksum for each. No values in it. Useful for SOC 2, ISO 27001 or a customer’s questions.', null, h('div', { class: 'row foot' }, field('Period', days), file)));
 }
 async function pageReview(org, id) {
-  const base = `/orgs/${enc(org)}/reviews/${id}`, d = await api('GET', base), r = d.review, open = r.status === 'open', again = () => pageReview(org, id);
+  const base = `/orgs/${enc(org)}/reviews/${id}`, d = await api('GET', base), r = d.review, open = r.status === 'open', again = stay(() => pageReview(org, id));
   const KIND = { member: 'People', invite: 'Open invites', token: 'Tokens', trust: 'CI without a token' }, left = d.items.filter((i) => !i.decision && !i.self), calm = left.filter((i) => !i.flags.length);
   const put = async (items, decision) => { await api('PATCH', base, { items: items.map((i) => i.id), decision }); const y = scrollY; await again(); window.scrollTo(0, y); };
   const REMARK = { ...ISSUES, admin: 'full access', no_2fa: 'no two-factor', idle: 'not active for 90 days', disabled: 'account disabled' };
@@ -287,7 +344,7 @@ async function pageReview(org, id) {
 
 // ---------- integrations ----------
 async function pageIntegrations(org) {
-  const again = () => pageIntegrations(org), personal = orgOf(org).personal;
+  const again = stay(() => pageIntegrations(org)), personal = orgOf(org).personal;
   const [x, hooks, ai] = await Promise.all([api('GET', `/orgs/${enc(org)}/integrations`), personal ? { hooks: [] } : api('GET', `/orgs/${enc(org)}/hooks`), personal ? null : api('GET', `/orgs/${enc(org)}/apps`)]), at = (p) => linkTo(`/o/${org}/p/${p}/settings`, p);
   const status = (s, t) => (!s ? 'not used yet' : s === 'ok' ? h('span', null, 'delivered ', when(t)) : h('span', { class: 'warned' }, icon('warn'), s));
   const add = (kind) => { const n = h('input', { placeholder: kind === 'audit' ? 'Splunk' : '#security', maxlength: 60 }), url = h('input', { type: 'password', autocomplete: 'off', placeholder: 'https://…' }), only = h('input', { type: 'checkbox' }), hd = h('input', { placeholder: 'Authorization', class: 'mono' }), v = h('input', { type: 'password', autocomplete: 'off' });

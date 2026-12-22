@@ -41,7 +41,7 @@ function newProjectModal(org) {
 
 // ---------- the inbox: everything that waits for you, across all projects ----------
 async function pageInbox(org) {
-  const again = () => pageInbox(org);
+  const again = stay(() => pageInbox(org));
   const d = await api('GET', `/orgs/${enc(org)}/inbox`);
   S.inbox = { org, n: d.todo, at: Date.now() };
   const mine = [...d.changes.filter((c) => c.mine).map((c) => ({ c })), ...d.access.filter((g) => g.mine).map((g) => ({ g }))];

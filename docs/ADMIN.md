@@ -63,6 +63,20 @@ Console → People → the person → **Remove**. They are signed out everywhere
 
 Project → Settings → *Hosting providers* sends variables to Vercel, AWS and seven others after every change. *Console → Integrations* lists all of them, their state, and whose token each one uses. [More](HOSTING.md)
 
+## When a provider is hacked
+
+**Console → Breaches → Start a list.** Choose the provider, and envx lists every variable it sent there and didn't delete there again, also from connections, projects and variables that you removed since. For another service, such as Stripe, it finds variables by words in their name or note.
+
+1. Skip what is no secret.
+2. For each of the others: make a new key at the provider, save it in envx, then switch the old one off at the provider.
+3. The bar shows how far you are. A variable counts as replaced only when its value is a different one, so putting the old one back doesn't.
+
+envx only knows what it sent itself. Values that somebody typed in there by hand are not on the list, and neither are connections you removed before v0.5.0. Where the organization hides names, admins see only a number for environments they can't open.
+
+## What the code needs
+
+On **Compare**, click a variable to say where it is required, what kind of value it is and what it is for. Everybody who can change an environment can say what it needs. For main that is usually an admin, because a missing variable holds its deployments. What a variable is for, its kind and its example can be filled in by any member. envx then warns on the page and in `envx run`, and [holds a deployment](HOSTING.md#deployments-wait-for-required-variables) while something is missing. In CI, `envx check -e main` fails the job instead.
+
 ## Mistakes
 
 - **Trash:** deleted projects, environments and services can be restored for 30 days.
@@ -83,7 +97,7 @@ permissions:
   contents: read
 steps:
   - uses: actions/checkout@v5
-  - uses: brittytino/envx@v0.4.0
+  - uses: brittytino/envx@v0.5.0
     with:
       server: https://env.example.com
       env: main

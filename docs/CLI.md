@@ -96,8 +96,11 @@ envx doctor
 
 ### `envx run -- <command>`
 
-Run a command with the variables, nothing is written to disk. The command keeps its exit code and gets all signals. Variables that change how programs start (PATH, NODE_OPTIONS, BASH_ENV …) are left out unless you add --allow-unsafe: with them, a teammate could run code on your computer.
+Run a command with the variables, nothing is written to disk. The command keeps its exit code and gets all signals. Variables that change how programs start (PATH, NODE_OPTIONS, BASH_ENV …) are left out unless you add --allow-unsafe: with them, a teammate could run code on your computer. When an AI tool such as Claude Code or Cursor runs it, secrets in the output are replaced by their names. This prevents accidents; it can't stop a program that wants to reveal a value.
 
+- `--mask` hide secrets in what the command prints (automatic when an AI tool runs envx)
+- `--no-mask` never hide them
+- `--strict` don't start if a required variable is missing
 - `--no-override` keep variables that are already set
 - `--allow-unsafe` keep variables that change how programs start
 - `--no-personal` leave out your own values
@@ -676,12 +679,55 @@ envx insights --days 30
 
 ### `envx scan`
 
-Find real values that leaked into this git repository. The exit code is 1 if there are any.
+Find real values that leaked into this git repository. The exit code is 1 if there are any. With --staged it sends the added lines to your own envx server, which answers with names, and it also knows what the keys of well-known providers look like. A commit is never blocked because the server can't be reached. End a line with envx:allow if it is meant to be there.
 
 - `--history` also everything that was ever committed
+- `--staged` only what the next commit would add. Fast, made for a git hook
+- `--hook` check every commit from now on: installs a git hook in this repository
+- `--ai` the settings files of AI tools, here and in your home folder
 
 ```bash
-envx scan --history
+envx scan --hook
+```
+
+### `envx check`
+
+Is everything there that the code needs?. Looks for required variables without a value, values of the wrong kind, and names that the code reads but envx doesn't have. The exit code is 1 for the first two, and with --strict for all three. In a monorepo it checks every service.
+
+- `--strict` also fail if the code reads a variable that envx doesn't have
+- `--no-code` don't look at the code
+- `--ignore <names>` names in the code that are fine, separated by commas (FOO,BAR_*)
+- `--json` print JSON for other programs
+
+```bash
+envx check -e main
+```
+
+### `envx require [KEY ...]`
+
+Say which variables the code needs. envx then warns when one is missing, and waits with starting a deployment. Without names it lists the rules. Rules hold no values, everybody in the project sees them.
+
+- `--in <environments>` where it is required, such as main or stage,main (default: everywhere)
+- `--about <text>` what it is for
+- `--kind <kind>` what the value has to be: url, number, bool or json
+- `--example <text>` an example, for .env.example. Never a real secret
+- `--off` forget the rule
+
+```bash
+envx require STRIPE_KEY --in stage,main --about "Payments"
+```
+
+### `envx example`
+
+Write .env.example, or TypeScript types, with names and no values.
+
+- `--format <format>` dotenv, or ts for TypeScript types
+- `-o, --output <file>` write to this file (default .env.example, or env.d.ts)
+- `--stdout` print instead of writing a file
+- `--check` write nothing, exit with 1 if the file is out of date
+
+```bash
+envx example --check
 ```
 
 ## Running the server

@@ -695,6 +695,9 @@ func (a *App) removeTarget(ctx context.Context, t *target, sc *scopeCtx) (*outco
 			_, err := tx.Exec(`UPDATE sync_targets SET synced_keys=?,last_sync_at=?,last_status=?,fails=?,retry_at=? WHERE id=?`, toJSON(sorted(t.Synced)), now(), v.status, v.fails, v.retryAt, t.ID)
 			return err
 		}
+		if _, err := tx.Exec(`DELETE FROM sent_vars WHERE target_id=?`, t.ID); err != nil { // it is gone there
+			return err
+		}
 		return a.forgetTarget(tx, t)
 	})
 	if v.news == "failed" {

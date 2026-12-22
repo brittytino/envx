@@ -524,6 +524,104 @@ CREATE TABLE hosting_targets(
   created_at INTEGER NOT NULL
 );
 CREATE INDEX idx_hosting_targets ON hosting_targets(project_id, env_id);
+`, `
+-- a provider was broken into, or a key leaked: what has to be replaced, and how far that got
+CREATE TABLE incidents(
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  provider TEXT NOT NULL DEFAULT '',                                -- vercel, github ... or '' for a search by name
+  words TEXT NOT NULL DEFAULT '',                                   -- what was searched for
+  note TEXT NOT NULL DEFAULT '',
+  opened_by TEXT NOT NULL,
+  opened_at INTEGER NOT NULL,
+  closed_by TEXT NOT NULL DEFAULT '',
+  closed_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_incidents_org ON incidents(org_id, opened_at DESC);
+CREATE TABLE incident_items(
+  id TEXT PRIMARY KEY,
+  incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL,                                         -- no references: the list stays complete when these are deleted
+  env_id TEXT NOT NULL,
+  service_id TEXT NOT NULL DEFAULT '',
+  project TEXT NOT NULL,
+  env TEXT NOT NULL,
+  service TEXT NOT NULL,
+  key TEXT NOT NULL,
+  version INTEGER NOT NULL,                                         -- the one that got out
+  print TEXT NOT NULL,                                              -- keyed fingerprint of its value; '' when it was gone, 'old' when replaced already
+  skipped_by TEXT NOT NULL DEFAULT ''                               -- somebody decided that it doesn't matter
+);
+CREATE INDEX idx_incident_items ON incident_items(incident_id);
+
+-- what a provider has from envx, by the name it has there. It outlives the connection, the project and the variable:
+-- only when envx has deleted it there it goes away.
+CREATE TABLE sent_vars(
+  target_id TEXT NOT NULL,
+  salt_id TEXT NOT NULL,                                            -- what print was made with
+  name TEXT NOT NULL,
+  org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,                                           -- vercel ... or github
+  project_id TEXT NOT NULL,
+  env_id TEXT NOT NULL,
+  service_id TEXT NOT NULL,
+  project TEXT NOT NULL,
+  env TEXT NOT NULL,
+  service TEXT NOT NULL,
+  prefix TEXT NOT NULL,
+  print TEXT NOT NULL,                                              -- keyed fingerprint of the value, '' when not known
+  PRIMARY KEY(target_id, name)
+) WITHOUT ROWID;
+CREATE INDEX idx_sent_vars ON sent_vars(org_id, provider);
+INSERT INTO sent_vars(target_id,salt_id,name,org_id,provider,project_id,env_id,service_id,project,env,service,prefix,print)
+  SELECT T.id,T.id,j.value,p.org_id,COALESCE((SELECT provider FROM hosting WHERE id=T.hosting_id),''),T.project_id,T.env_id,T.service_id,p.slug,e.slug,COALESCE((SELECT name FROM services WHERE id=T.service_id),'shared'),T.prefix,COALESCE(json_extract(T.sent,'$."'||j.value||'"'),'')
+  FROM hosting_targets T JOIN projects p ON p.id=T.project_id JOIN environments e ON e.id=T.env_id, json_each(T.synced_keys) j;
+CREATE TRIGGER hosting_targets_sent_insert AFTER INSERT ON hosting_targets BEGIN
+  DELETE FROM sent_vars WHERE target_id=NEW.id AND name NOT IN (SELECT value FROM json_each(NEW.synced_keys));
+  INSERT INTO sent_vars(target_id,salt_id,name,org_id,provider,project_id,env_id,service_id,project,env,service,prefix,print)
+    SELECT NEW.id,NEW.id,j.value,p.org_id,COALESCE((SELECT provider FROM hosting WHERE id=NEW.hosting_id),''),NEW.project_id,NEW.env_id,NEW.service_id,p.slug,e.slug,COALESCE((SELECT name FROM services WHERE id=NEW.service_id),'shared'),NEW.prefix,COALESCE(json_extract(NEW.sent,'$."'||j.value||'"'),'')
+    FROM json_each(NEW.synced_keys) j JOIN projects p ON p.id=NEW.project_id JOIN environments e ON e.id=NEW.env_id WHERE true
+    ON CONFLICT(target_id,name) DO UPDATE SET print=excluded.print,prefix=excluded.prefix,env_id=excluded.env_id,service_id=excluded.service_id,project=excluded.project,env=excluded.env,service=excluded.service;
+END;
+CREATE TRIGGER hosting_targets_sent_update AFTER UPDATE OF synced_keys,sent ON hosting_targets BEGIN
+  DELETE FROM sent_vars WHERE target_id=NEW.id AND name NOT IN (SELECT value FROM json_each(NEW.synced_keys));
+  INSERT INTO sent_vars(target_id,salt_id,name,org_id,provider,project_id,env_id,service_id,project,env,service,prefix,print)
+    SELECT NEW.id,NEW.id,j.value,p.org_id,COALESCE((SELECT provider FROM hosting WHERE id=NEW.hosting_id),''),NEW.project_id,NEW.env_id,NEW.service_id,p.slug,e.slug,COALESCE((SELECT name FROM services WHERE id=NEW.service_id),'shared'),NEW.prefix,COALESCE(json_extract(NEW.sent,'$."'||j.value||'"'),'')
+    FROM json_each(NEW.synced_keys) j JOIN projects p ON p.id=NEW.project_id JOIN environments e ON e.id=NEW.env_id WHERE true
+    ON CONFLICT(target_id,name) DO UPDATE SET print=excluded.print,prefix=excluded.prefix,env_id=excluded.env_id,service_id=excluded.service_id,project=excluded.project,env=excluded.env,service=excluded.service;
+END;
+INSERT INTO sent_vars(target_id,salt_id,name,org_id,provider,project_id,env_id,service_id,project,env,service,prefix,print)
+  SELECT T.id,T.id,j.value,p.org_id,'github',T.project_id,T.env_id,T.service_id,p.slug,e.slug,COALESCE((SELECT name FROM services WHERE id=T.service_id),'shared'),T.prefix,COALESCE(json_extract(T.sent,'$."'||j.value||'"'),'')
+  FROM sync_targets T JOIN projects p ON p.id=T.project_id JOIN environments e ON e.id=T.env_id, json_each(T.synced_keys) j;
+CREATE TRIGGER sync_targets_sent_insert AFTER INSERT ON sync_targets BEGIN
+  DELETE FROM sent_vars WHERE target_id=NEW.id AND name NOT IN (SELECT value FROM json_each(NEW.synced_keys));
+  INSERT INTO sent_vars(target_id,salt_id,name,org_id,provider,project_id,env_id,service_id,project,env,service,prefix,print)
+    SELECT NEW.id,NEW.id,j.value,p.org_id,'github',NEW.project_id,NEW.env_id,NEW.service_id,p.slug,e.slug,COALESCE((SELECT name FROM services WHERE id=NEW.service_id),'shared'),NEW.prefix,COALESCE(json_extract(NEW.sent,'$."'||j.value||'"'),'')
+    FROM json_each(NEW.synced_keys) j JOIN projects p ON p.id=NEW.project_id JOIN environments e ON e.id=NEW.env_id WHERE true
+    ON CONFLICT(target_id,name) DO UPDATE SET print=excluded.print,prefix=excluded.prefix,env_id=excluded.env_id,service_id=excluded.service_id,project=excluded.project,env=excluded.env,service=excluded.service;
+END;
+CREATE TRIGGER sync_targets_sent_update AFTER UPDATE OF synced_keys,sent ON sync_targets BEGIN
+  DELETE FROM sent_vars WHERE target_id=NEW.id AND name NOT IN (SELECT value FROM json_each(NEW.synced_keys));
+  INSERT INTO sent_vars(target_id,salt_id,name,org_id,provider,project_id,env_id,service_id,project,env,service,prefix,print)
+    SELECT NEW.id,NEW.id,j.value,p.org_id,'github',NEW.project_id,NEW.env_id,NEW.service_id,p.slug,e.slug,COALESCE((SELECT name FROM services WHERE id=NEW.service_id),'shared'),NEW.prefix,COALESCE(json_extract(NEW.sent,'$."'||j.value||'"'),'')
+    FROM json_each(NEW.synced_keys) j JOIN projects p ON p.id=NEW.project_id JOIN environments e ON e.id=NEW.env_id WHERE true
+    ON CONFLICT(target_id,name) DO UPDATE SET print=excluded.print,prefix=excluded.prefix,env_id=excluded.env_id,service_id=excluded.service_id,project=excluded.project,env=excluded.env,service=excluded.service;
+END;
+
+-- what the code expects: a rule for one name in every environment. No values.
+CREATE TABLE var_specs(
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  service_id TEXT NOT NULL DEFAULT '',
+  key TEXT NOT NULL,
+  about TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT '',                                    -- '' | url | number | bool | json
+  example TEXT NOT NULL DEFAULT '',
+  required TEXT NOT NULL DEFAULT '[]',                              -- JSON list of environment ids, or ["*"]
+  updated_by TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(project_id, service_id, key)
+) WITHOUT ROWID;
 `}
 
 // Open opens (creating if needed) the database under dataDir.

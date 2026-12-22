@@ -118,7 +118,7 @@ function twoFactor() {
 }
 async function pageAccount() {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' }), nw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 10 characters' });
-  const ids = await api('GET', '/me/identities'), again = () => pageAccount(), has = (p) => ids.identities.some((i) => i.provider === p), ssoIn = ids.identities.some((i) => i.provider !== 'github');
+  const ids = await api('GET', '/me/identities'), again = stay(() => pageAccount()), has = (p) => ids.identities.some((i) => i.provider === p), ssoIn = ids.identities.some((i) => i.provider !== 'github');
   const link = (kind) => async () => { location.href = (await api('POST', '/me/identities/' + kind)).url; };
   const devices = h('div'), drawDevices = async () => {
     const { sessions } = await api('GET', '/me/sessions');

@@ -42,3 +42,31 @@ An IAM policy for AWS that allows only `/shop/main`:
 ```
 
 Your provider isn't here? `envx run -e main -- ./start.sh` works everywhere with a read-only token, and so does `envx pull` in a build step.
+
+## Coolify, Dokploy and Kubernetes
+
+These can read from HashiCorp Vault, and envx answers the same questions (version 2 of the key/value store, read only). Nothing is copied ahead of time: they ask envx when they deploy.
+
+1. In envx, make an access token for one environment: `envx token create --name coolify -e main -s api`.
+2. In [Coolify](https://coolify.io/docs/integrations/security/secret-managers) or [Dokploy](https://docs.dokploy.com/docs/core/secrets-providers), add HashiCorp Vault as a source of secrets, with
+
+| | |
+|---|---|
+| Address | `https://env.example.com` |
+| Token | the access token |
+| Mount | any name, such as `secret` |
+| Path | `organization/project/environment`, or `organization/project/environment/service` |
+
+To try it by hand:
+
+```bash
+curl -H "X-Vault-Token: $ENVX_TOKEN" https://env.example.com/v1/secret/data/acme/shop/main/api
+```
+
+With the External Secrets Operator, use its `vault` provider with `version: v2` and token authentication.
+
+Every read is in the activity log, like any other. If envx runs on a private address, the panel may refuse it until you allow that address there. **It works with the official `vault` program, and was not tried with the panels themselves yet.** Please [tell us](https://github.com/brittytino/envx/issues) how it goes.
+
+## Deployments wait for required variables
+
+If you marked a variable as required (Compare page, or `envx require KEY --in main`) and it is missing, envx still sends the variables but doesn't start the deployment. The reason is on the same page. Add the value, and the deployment starts by itself.

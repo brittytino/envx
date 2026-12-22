@@ -43,7 +43,7 @@ function claudeSection() {
 }
 
 // ---------- hosting providers ----------
-const HSTATE = { ok: 'up to date', queued: 'waiting to be sent', running: 'being sent', error: 'failed' };
+const HSTATE = { ok: 'up to date', queued: 'waiting to be sent', running: 'being sent', error: 'failed', held: 'waits with the deployment' };
 const placeText = (t) => Object.values(t.place).join(' · ');
 function hostingCard(base, meta, isAdmin) {
   if (!isAdmin) return null;
@@ -58,8 +58,8 @@ function hostingCard(base, meta, isAdmin) {
       btn('Keep them there', async () => { await api('DELETE', at(t)); close(); draw(); }), btn('Delete them there too', async () => { const r = await api('DELETE', at(t) + '?purge=1'); close(); toast(r.error || 'Removed', !!r.error); draw(); }, 'primary danger-solid')]);
     const rows = table(['From', 'To', 'State', ''], all.map(({ c, t }) => [h('b', null, `${t.env} · ${t.service || 'shared'}`),
       h('div', null, c.name, h('div', { class: 'muted small wrapany' }, placeText(t), t.prefix ? ` · prefix ${t.prefix}` : '')),
-      h('div', null, h('span', { class: t.state === 'error' ? 'warned' : '' }, t.state === 'error' ? icon('warn') : null, t.removing ? 'being removed' : HSTATE[t.state] || 'not sent yet'),
-        h('div', { class: 'muted small wrapany' }, t.state === 'error' ? [t.last_status.replace(/^error: /, ''), t.retry_at ? [' · next try ', until(t.retry_at)] : ''] : [plural(t.synced, 'variable'), t.last_sync_at ? [' · ', when(t.last_sync_at)] : '', t.deployed_at ? [' · deployed ', when(t.deployed_at)] : '']),
+      h('div', null, h('span', { class: ['error', 'held'].includes(t.state) ? 'warned' : '' }, ['error', 'held'].includes(t.state) ? icon('warn') : null, t.removing ? 'being removed' : HSTATE[t.state] || 'not sent yet'),
+        h('div', { class: 'muted small wrapany' }, t.state === 'error' ? [t.last_status.replace(/^error: /, ''), t.retry_at ? [' · next try ', until(t.retry_at)] : ''] : t.state === 'held' ? 'The variables are there, but ' + t.last_status.replace(/^held: /, '') : [plural(t.synced, 'variable'), t.last_sync_at ? [' · ', when(t.last_sync_at)] : '', t.deployed_at ? [' · deployed ', when(t.deployed_at)] : '']),
         leftOut(t.skipped, c.name), t.skipped.length ? h('div', null,
           t.skipped.some((k) => k.why === 'exists') ? btn('Replace the ones at ' + c.name, () => confirmBox('Replace them?', `envx writes its own values over what is at ${c.name} now, and looks after these variables from then on. The old values can’t be brought back.`, 'Replace', async () => { await api('POST', at(t) + '/replace', { names: t.skipped.filter((k) => k.why === 'exists').map((k) => k.key) }); draw(); }), 'sm') : null) : null),
       t.removing ? '' : h('div', { class: 'row tight' }, h('label', { class: 'check small', style: 'margin:0' }, h('input', { type: 'checkbox', checked: t.auto, onchange: patch(t, 'auto') }), 'Automatic'), btn('Send', async () => { await api('POST', at(t) + '/sync'); toast('On its way'); draw(); }, 'sm'), h('button', { type: 'button', class: 'sm danger', onclick: () => remove({ c, t }) }, 'Remove'))]), 'Nothing is sent yet.');

@@ -77,7 +77,7 @@ Special characters in the SMTP password must be URL-encoded (`+` → `%2B`, `/` 
 | On the server | |
 |---|---|
 | `sudo envx-update` | Re-read settings, pull the latest image, restart. Data is untouched; a few seconds of downtime. |
-| `sudo envx-update ghcr.io/brittytino/envx:v0.4.0` | Same, with a specific version |
+| `sudo envx-update ghcr.io/brittytino/envx:v0.5.0` | Same, with a specific version |
 | `sudo envx-admin status` | Is everything all right |
 | `sudo envx-admin reset-password a@b.com` | Rescue a locked-out user (also turns off their 2FA) |
 | `sudo docker logs envx` · `sudo docker logs caddy` | Logs |

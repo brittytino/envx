@@ -49,7 +49,7 @@ func init() {
 		{"Getting started", "doctor", "", "check the sign-in, the server, .envx.json and your .env files", "Shows names, never values. The exit code is 1 if something needs fixing.", "envx doctor", cmdDoctor, nil},
 
 		{"Every day", "run", "-- <command>", "run a command with the variables, nothing is written to disk",
-			"The command keeps its exit code and gets all signals. Variables that change how programs start (PATH, NODE_OPTIONS, BASH_ENV …) are left out unless you add --allow-unsafe: with them, a teammate could run code on your computer.",
+			"The command keeps its exit code and gets all signals. Variables that change how programs start (PATH, NODE_OPTIONS, BASH_ENV …) are left out unless you add --allow-unsafe: with them, a teammate could run code on your computer.\nWhen an AI tool such as Claude Code or Cursor runs it, secrets in the output are replaced by their names. This prevents accidents; it can't stop a program that wants to reveal a value.",
 			"envx run -- npm run dev", cmdRun, nil},
 		{"Every day", "pull", "", "write the variables to .env, or in another format",
 			"Formats: dotenv, json, yaml, shell, github ($GITHUB_ENV), docker (docker run --env-file), k8s (a Secret). dotenv goes to the file .env, everything else to standard output; -o names a file.",
@@ -117,7 +117,16 @@ func init() {
 		{"Organization", "audit", "", "who did what", "", "envx audit --since 7d --action secrets.update", cmdAudit, nil},
 		{"Organization", "insights", "", "a short summary of the organization's state", "", "envx insights --days 30", cmdInsights, nil},
 
-		{"Checking", "scan", "", "find real values that leaked into this git repository", "The exit code is 1 if there are any.", "envx scan --history", cmdScan, nil},
+		{"Checking", "scan", "", "find real values that leaked into this git repository",
+			"The exit code is 1 if there are any.\nWith --staged it sends the added lines to your own envx server, which answers with names, and it also knows what the keys of well-known providers look like. A commit is never blocked because the server can't be reached. End a line with envx:allow if it is meant to be there.",
+			"envx scan --hook", cmdScan, nil},
+		{"Checking", "check", "", "is everything there that the code needs?",
+			"Looks for required variables without a value, values of the wrong kind, and names that the code reads but envx doesn't have. The exit code is 1 for the first two, and with --strict for all three. In a monorepo it checks every service.",
+			"envx check -e main", cmdCheck, nil},
+		{"Checking", "require", "[KEY ...]", "say which variables the code needs",
+			"envx then warns when one is missing, and waits with starting a deployment. Without names it lists the rules. Rules hold no values, everybody in the project sees them.",
+			"envx require STRIPE_KEY --in stage,main --about \"Payments\"", cmdRequire, nil},
+		{"Checking", "example", "", "write .env.example, or TypeScript types, with names and no values", "", "envx example --check", cmdExample, nil},
 
 		{"More", "completion", "<bash|zsh|fish|powershell>", "completion for your shell",
 			"bash:        eval \"$(envx completion bash)\"  in ~/.bashrc\nzsh:         eval \"$(envx completion zsh)\"  in ~/.zshrc, after compinit\nfish:        envx completion fish > ~/.config/fish/completions/envx.fish\npowershell:  envx completion powershell | Out-String | Invoke-Expression  in $PROFILE",

@@ -520,6 +520,7 @@ var purgeSteps = map[string][]string{
 		`DELETE FROM change_requests WHERE project_id=?2 AND service_id=?1`,
 		`DELETE FROM trusts WHERE project_id=?2 AND service_id=?1`,
 		`DELETE FROM personal_values WHERE project_id=?2 AND service_id=?1`,
+		`DELETE FROM var_specs WHERE project_id=?2 AND service_id=?1`,
 		`DELETE FROM reads WHERE service_id=?1 AND env_id IN (SELECT id FROM environments WHERE project_id=?2)`,
 		`DELETE FROM services WHERE id=?1`,
 	},

@@ -80,6 +80,8 @@ func syncStateName(dirty, fails int, removing bool, status string) string {
 		return "queued"
 	case fails > 0, strings.HasPrefix(status, "error"):
 		return "error"
+	case strings.HasPrefix(status, "held"):
+		return "held"
 	}
 	return "ok"
 }
@@ -320,6 +322,10 @@ func (a *App) storeConnection(ctx context.Context, p *Principal, acc *Access, ol
 			left += len(nameSet(js))
 		}
 		rows.Close()
+		// what stays in the old repository keeps its entry
+		if _, err := tx.Exec(`UPDATE sent_vars SET target_id=target_id||'~'||? WHERE target_id IN (SELECT id FROM sync_targets WHERE project_id=?)`, newID(), acc.Proj.ID); err != nil {
+			return 0, err
+		}
 		_, err = tx.Exec(`UPDATE sync_targets SET synced_keys='[]',sent='{}',skipped='{}',last_status='',last_sync_at=0,fails=0,retry_at=0,dirty=CASE WHEN auto=1 OR dirty>0 THEN 1 ELSE 0 END WHERE project_id=?`, acc.Proj.ID)
 		if err != nil {
 			return 0, err

@@ -100,6 +100,7 @@ func cmdPull(args []string) {
 		return
 	}
 	m, mine := p.export(p.env, p.svc, o.team)
+	p.gapNote(false)
 	text := o.render(p, m)
 	if !o.stdout && o.file == "" {
 		if o.format == "dotenv" {
@@ -132,6 +133,7 @@ func cmdExport(args []string) {
 	o.finish()
 	p := c.project()
 	m, mine := p.export(p.env, p.svc, o.team)
+	p.gapNote(false)
 	text := o.render(p, m)
 	tellMine(mine)
 	if o.file == "" {
@@ -411,7 +413,10 @@ func cmdRun(args []string) {
 		}
 	}
 	c := newScoped()
-	var keep, unsafe, team bool
+	var keep, unsafe, team, mask, noMask, strict bool
+	c.opt(&mask, "mask", "", "hide secrets in what the command prints (automatic when an AI tool runs envx)")
+	c.opt(&noMask, "no-mask", "", "never hide them")
+	c.opt(&strict, "strict", "", "don't start if a required variable is missing")
 	c.opt(&keep, "no-override", "", "keep variables that are already set")
 	c.opt(&unsafe, "allow-unsafe", "", "keep variables that change how programs start")
 	c.opt(&team, "no-personal", "", "leave out your own values")
@@ -426,6 +431,7 @@ func cmdRun(args []string) {
 	}
 	p := c.project()
 	m, mine := p.export(p.env, p.svc, team)
+	p.gapNote(strict)
 	tellMine(mine)
 	m = withoutLoaders(m, unsafe)
 	for _, k := range mapKeys(m) {
@@ -433,7 +439,15 @@ func cmdRun(args []string) {
 			fail("%s holds a zero byte, which no program can receive as a variable", k)
 		}
 	}
-	runCommand(cmdArgs, mergeEnv(os.Environ(), m, keep))
+	env := mergeEnv(os.Environ(), m, keep)
+	if !noMask && (mask || startedByAgent()) {
+		if !mask {
+			note("an AI tool runs this, so secrets are hidden in the output (--no-mask shows them)")
+		}
+		runMasked(cmdArgs, env, m)
+		return
+	}
+	runCommand(cmdArgs, env)
 }
 
 // mergeEnv adds m to the environment. Every name appears once: programs disagree on which of two they take.
