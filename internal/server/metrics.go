@@ -233,7 +233,7 @@ func (a *App) writeMetrics(w io.Writer) {
 		one("envx_backup_ok", "gauge", "1 if the last try worked.", map[bool]int{true: 1}[s.OK])
 	}
 	for _, g := range []struct{ name, help, q string }{
-		{"envx_sync_targets_failing", "GitHub sync targets whose last sync failed.", `SELECT COUNT(*) FROM sync_targets t JOIN projects p ON p.id=t.project_id WHERE p.deleted_at=0 AND t.last_status LIKE 'error%'`},
+		{"envx_sync_targets_failing", "GitHub sync targets whose last sync failed.", `SELECT COUNT(*) FROM sync_targets t JOIN projects p ON p.id=t.project_id WHERE p.deleted_at=0 AND t.fails>0`},
 		{"envx_webhooks_failing", "Webhooks whose last delivery failed.", `SELECT (SELECT COUNT(*) FROM webhooks WHERE last_status LIKE 'error%')+(SELECT COUNT(*) FROM org_hooks WHERE last_status LIKE 'error%')`},
 	} {
 		var n int

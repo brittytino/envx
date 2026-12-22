@@ -298,7 +298,13 @@ func TestWebhookRetriesAndStatus(t *testing.T) {
 	if d := time.Since(t0); d > 3*time.Second {
 		t.Fatal(d)
 	}
+	a.hooks.mu.Lock()
+	var refs []hookRef
 	for h := range a.hooks.m {
+		refs = append(refs, h)
+	}
+	a.hooks.mu.Unlock()
+	for _, h := range refs {
 		for range 2 * maxHookOpen {
 			a.send(h, map[string]any{"event": "x"})
 		}
@@ -445,7 +451,10 @@ func TestAuditStream(t *testing.T) {
 	a.startStreams(&wg)
 	waitFor(t, "the others", func() bool { few.mu.Lock(); defer few.mu.Unlock(); return len(few.events) > before })
 	a.startStreams(&wg) // the next round doesn't start the hanging one a second time
-	if len(a.hooks.streams) == 0 {
+	a.hooks.mu.Lock()
+	running := len(a.hooks.streams)
+	a.hooks.mu.Unlock()
+	if running == 0 {
 		t.Error("the slow one should still be running")
 	}
 	close(block)

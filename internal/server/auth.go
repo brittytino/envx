@@ -207,7 +207,7 @@ func createOrg(tx *sql.Tx, userID, name, slug string, personal bool) (string, er
 		id := newID()
 		_, err := tx.Exec(`INSERT INTO orgs(id,name,slug,personal,created_at) VALUES(?,?,?,?,?)`, id, name, slug, personal, now())
 		if err == nil {
-			_, err = tx.Exec(`INSERT INTO members(org_id,user_id,role,created_at) VALUES(?,?,?,?)`, id, userID, "owner", now())
+			_, err = tx.Exec(`INSERT INTO members(org_id,user_id,role,created_at,last_active) VALUES(?,?,?,?,?)`, id, userID, "owner", now(), now())
 			return slug, err
 		}
 		if !isUnique(err) {

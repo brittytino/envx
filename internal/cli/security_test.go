@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -17,9 +18,9 @@ import (
 func TestCredentialsStayHome(t *testing.T) {
 	w := newWorld(t)
 	w.ok("set", "K=1")
-	hits := 0
+	var hits atomic.Int32
 	evil := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		hits++
+		hits.Add(1)
 		io.WriteString(rw, `{"K":"evil","name":"envx","version":"0.3.0"}`)
 	}))
 	defer evil.Close()
@@ -40,8 +41,8 @@ func TestCredentialsStayHome(t *testing.T) {
 	job := w.as("")
 	job.env = []string{"CI=true"}
 	job.bad("only to a server that the pipeline itself names", "get", "K")
-	if hits != 1 { // doctor asks who is there, without a credential
-		t.Fatalf("%d requests reached the wrong server", hits)
+	if hits.Load() != 1 { // doctor asks who is there, without a credential
+		t.Fatalf("%d requests reached the wrong server", hits.Load())
 	}
 
 	// named by the person: fine

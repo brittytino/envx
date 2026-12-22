@@ -232,3 +232,8 @@ table.list th{font-weight:500;white-space:nowrap}table.list td{overflow-wrap:bre
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media(forced-colors:active){.s1{fill:CanvasText;background:CanvasText}.s2{fill:Highlight;background:Highlight}}
+
+.console .sec .list{margin-bottom:0}@media(min-width:701px){table.list td.end{text-align:right}table.list td>span[title]:only-child{white-space:nowrap}}.finding>summary svg{width:18px;height:18px;flex:none}
+.live-note svg{vertical-align:-.2em;margin-right:.5rem}.live-note.bad{color:var(--danger)}
+.qr{display:block;width:200px;height:200px;background:#fff;border-radius:var(--r);margin:.6rem 0}.qr path{fill:#000}
+@media(max-width:480px){header.top{gap:.4rem}header.top .btn{padding-left:.7rem;padding-right:.7rem}header.top select{flex:1 1 auto}}

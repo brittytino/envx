@@ -169,6 +169,7 @@ type trashItem struct {
 	ID         string `json:"id"`
 	Kind       string `json:"kind"` // project | env | service
 	Name       string `json:"name"`
+	Title      string `json:"title"` // as people wrote it
 	Project    string `json:"project"`
 	DeletedBy  string `json:"deleted_by"`
 	DeletedAt  int64  `json:"deleted_at"`
@@ -186,13 +187,13 @@ type trashItem struct {
 
 // trashQuery lists the trash of every organization. Names are the ones things had before.
 const trashQuery = `SELECT * FROM (
-  SELECT 'project' AS kind,p.id AS id,p.old_slug AS name,p.old_slug AS project,p.deleted_by,p.deleted_at AS deleted_at,p.id AS project_id,p.restricted,p.org_id AS org_id,0 AS inside,
+  SELECT 'project' AS kind,p.id AS id,p.old_slug AS name,p.name AS title,p.old_slug AS project,p.deleted_by,p.deleted_at AS deleted_at,p.id AS project_id,p.restricted,p.org_id AS org_id,0 AS inside,
     (SELECT COUNT(*) FROM secrets x WHERE x.project_id=p.id) FROM projects p WHERE p.deleted_at>0
   UNION ALL
-  SELECT 'env',e.id,e.old_slug,CASE WHEN p.deleted_at>0 THEN p.old_slug ELSE p.slug END,e.deleted_by,e.deleted_at,p.id,p.restricted,p.org_id,p.deleted_at>0,
+  SELECT 'env',e.id,e.old_slug,e.name,CASE WHEN p.deleted_at>0 THEN p.old_slug ELSE p.slug END,e.deleted_by,e.deleted_at,p.id,p.restricted,p.org_id,p.deleted_at>0,
     (SELECT COUNT(*) FROM secrets x WHERE x.env_id=e.id) FROM environments e JOIN projects p ON p.id=e.project_id WHERE e.deleted_at>0
   UNION ALL
-  SELECT 'service',s.id,s.old_name,CASE WHEN p.deleted_at>0 THEN p.old_slug ELSE p.slug END,s.deleted_by,s.deleted_at,p.id,p.restricted,p.org_id,p.deleted_at>0,
+  SELECT 'service',s.id,s.old_name,s.old_name,CASE WHEN p.deleted_at>0 THEN p.old_slug ELSE p.slug END,s.deleted_by,s.deleted_at,p.id,p.restricted,p.org_id,p.deleted_at>0,
     (SELECT COUNT(*) FROM secrets x WHERE x.project_id=p.id AND x.service_id=s.id) FROM services s JOIN projects p ON p.id=s.project_id WHERE s.deleted_at>0
 ) WHERE `
 
@@ -206,7 +207,7 @@ func (a *App) scanTrash(where string, args ...any) ([]*trashItem, map[string]str
 	for rows.Next() {
 		t := &trashItem{}
 		var org string
-		if err := rows.Scan(&t.Kind, &t.ID, &t.Name, &t.Project, &t.DeletedBy, &t.DeletedAt, &t.projectID, &t.restricted, &org, &t.InTrash, &t.Variables); err != nil {
+		if err := rows.Scan(&t.Kind, &t.ID, &t.Name, &t.Title, &t.Project, &t.DeletedBy, &t.DeletedAt, &t.projectID, &t.restricted, &org, &t.InTrash, &t.Variables); err != nil {
 			return nil, nil, err
 		}
 		t.PurgeAt = t.DeletedAt + trashDays*86400

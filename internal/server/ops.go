@@ -96,7 +96,7 @@ func (a *App) orgCreateMode() string {
 
 func (a *App) status() (*serverStatus, error) {
 	s := &serverStatus{Version: brand.Version, Schema: db.Latest(), PublicURL: a.cfg.PublicURL, Signup: a.signupMode(), OrgCreate: a.orgCreateMode(),
-		Email: a.emailEnabled(), GitHub: a.githubEnabled(), SSO: a.cfg.OIDCIssuer != "" && a.cfg.OIDCClientID != "", Warnings: []warning{}}
+		Email: a.emailEnabled(), GitHub: a.githubEnabled(), SSO: a.ssoPublic() != nil, Warnings: []warning{}}
 	if !a.ops.started.IsZero() {
 		s.Uptime = int64(time.Since(a.ops.started).Seconds())
 	}
@@ -174,7 +174,11 @@ func (a *App) addWarnings(s *serverStatus) error {
 		return err
 	}
 	if without > 0 {
-		warn("%d server administrator(s) sign in without two-factor.", without)
+		if without == 1 {
+			warn("A server administrator signs in without two-factor.")
+		} else {
+			warn("%d server administrators sign in without two-factor.", without)
+		}
 	}
 	if st, err := os.Stat(vault.File(a.cfg.DataDir)); err == nil && s.Key.Source == "file" && os.PathSeparator == '/' && st.Mode().Perm()&0o077 != 0 {
 		warn("Other users of this machine can read the master key. Run: chmod 600 %s", vault.File(absDir(a.cfg.DataDir)))

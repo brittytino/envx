@@ -98,7 +98,7 @@ function twoFactor() {
     }
     box.replaceChildren(h('p', null, 'A code from an app on your phone, next to your password. Even a stolen password doesn’t open your account then.'), btn('Set it up', async () => {
       const r = await api('POST', '/me/2fa/setup'), c = code();
-      box.replaceChildren(h('p', null, '1. Add this key to your authenticator app, or ', h('a', { href: r.uri }, 'open the app'), ' if you are on your phone.'), command(r.secret.match(/.{1,4}/g).join(' ')), field('2. Type the code it shows', c), btn('Turn on', async () => {
+      box.replaceChildren(h('p', null, '1. Scan this with your authenticator app, or ', h('a', { href: r.uri }, 'open the app'), ' if you are on your phone.'), qrCode(r.uri, 'QR code for your authenticator app'), h('details', null, h('summary', null, 'Type the key by hand'), command(r.secret.match(/.{1,4}/g).join(' '))), field('2. Type the code it shows', c), btn('Turn on', async () => {
         const x = await api('POST', '/me/2fa/enable', { code: c.value }); await loadMe(); draw();
         modal('Save your recovery codes', h('div', null, h('p', null, 'If you lose your phone, each of these lets you in once. Keep them somewhere else than your phone. They are not shown again.'), h('pre', { class: 'mono' }, x.recovery_codes.join('\n'))), (close) => [btn('Copy', () => copy(x.recovery_codes.join('\n')), '', 'copy'), h('button', { type: 'button', class: 'primary', onclick: close }, 'I saved them')]);
       }, 'primary')); c.focus();
