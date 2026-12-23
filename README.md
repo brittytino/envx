@@ -2,7 +2,7 @@
 
 ![Three Renaissance scholars crowded around a glowing laptop, with the words One .env for everyone](docs/cover.jpg)
 
-**[Getting started](docs/GETTING-STARTED.md)** · [Deploy on AWS](docs/DEPLOY-AWS.md) · [For admins](docs/ADMIN.md) · [GitHub](docs/GITHUB.md) · [Hosting providers](docs/HOSTING.md) · [Claude](docs/CLAUDE-CONNECTOR.md) · [Commands](docs/CLI.md)
+**[Website](https://envx6.netlify.app)** · **[Getting started](docs/GETTING-STARTED.md)** · [Deploy on AWS](docs/DEPLOY-AWS.md) · [For admins](docs/ADMIN.md) · [GitHub](docs/GITHUB.md) · [Hosting providers](docs/HOSTING.md) · [Claude](docs/CLAUDE-CONNECTOR.md) · [Commands](docs/CLI.md)
 
 **One .env for everyone: your team, your servers and your builds. Free, open source, one small program you host yourself.**
 
