@@ -157,10 +157,10 @@ input:focus,select:focus,textarea:focus{outline-color:var(--text)}
 /* sign-in: the painting on one side, the form on the other */
 .first{min-height:100vh;min-height:100svh;display:grid;grid-template-columns:minmax(0,1fr) minmax(400px,480px)}
 .art{background:#f00;position:relative;overflow:hidden;color:#f6efe2}
-.art img{position:absolute;bottom:0;left:50%;height:min(76%,900px);transform:translateX(-50%);max-width:none}
+.art img{position:absolute;bottom:0;left:50%;width:max(100%,calc(min(76svh,900px)*16/9));height:auto;transform:translateX(-50%);max-width:none}
 .art p{position:absolute;inset:auto 0 0;margin:0;padding:0 1.2rem .12em;font:400 clamp(60px,8.6vw,150px)/.84 var(--serif);letter-spacing:-.02em}
 .desk{padding:clamp(1.4rem,4vw,3.2rem);align-self:center}.desk h1{font-size:3.2rem;margin:0 0 .3rem}.desk form{margin:1rem 0}
-@media(max-width:860px){.first{grid-template-columns:minmax(0,1fr);grid-template-rows:38svh auto}.art img{height:115%;bottom:-18%}.art p{font-size:clamp(40px,13vw,110px);white-space:nowrap}.desk{align-self:start;width:100%;max-width:560px;margin:auto}}
+@media(max-width:860px){.first{grid-template-columns:minmax(0,1fr);grid-template-rows:38svh auto}.art img{width:auto;height:115%;bottom:-18%}.art p{font-size:clamp(40px,13vw,110px);white-space:nowrap}.desk{align-self:start;width:100%;max-width:560px;margin:auto}}
 
 /* ---------- v0.3 ---------- */
 .skip{position:absolute;left:-999px}.skip:focus{left:1rem;top:.6rem;z-index:30;background:var(--panel);padding:.5rem .9rem}
