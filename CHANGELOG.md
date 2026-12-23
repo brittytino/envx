@@ -1,0 +1,43 @@
+# Changelog
+
+What each version added, newest first. To update, run the command you installed envx with again. Your data is converted by itself.
+
+## Next
+
+- The painting on the sign-in page fills wide screens.
+
+## v0.5.0 (23 December 2026)
+
+- **After a breach:** a list of everything envx sent to a provider, and what you have replaced so far.
+- **Required variables:** `envx require` and `envx check`. A missing one holds the deployments that envx starts.
+- **`envx example`** writes `.env.example`, or types for TypeScript.
+- **`envx scan --hook`** stops a commit that contains one of your real values. `envx scan --ai` looks into the settings of AI tools.
+- **`envx run --mask`** hides secrets in the output. It is on by itself when an AI tool runs the command.
+- **Coolify, Dokploy and External Secrets** can read from envx, in the format of HashiCorp Vault.
+- **Signed releases:** you can check that a download was built from this repository.
+- **Changed:** only people who can change main can mark a variable as required there.
+
+## v0.4.0 (22 December 2026)
+
+- **Hosting providers:** Vercel, Netlify, Render, Railway, Fly.io, Heroku, Cloudflare Workers, AWS Parameter Store and Google Secret Manager are updated after every change.
+- **Claude connector** at `/mcp`, with its own rights.
+- **E-mail and GitHub sign-in** are set up in the web app, with a guide for the first administrator.
+
+## v0.3.1 (22 December 2026)
+
+- **`envx login`** opens the browser, and one click signs the terminal in. Over SSH it shows a short code.
+- **Removed:** the npm package. The one-line installers replace it.
+
+## v0.3.0 (22 December 2026)
+
+- **dev, stage and main** in every project, with Promote. Older projects are renamed, and their values stay.
+- **Console for organizations:** groups, guests, rules, temporary access, access reviews and evidence for auditors.
+- **Single sign-on** with OpenID Connect, and **CI without stored tokens** for GitHub Actions and GitLab.
+- **Trash**, going back to a moment, and personal values.
+- **Checked daily backups**, restore, key rotation and metrics.
+
+There was no v0.2.
+
+## v0.1.0 (22 December 2026)
+
+The first release: encrypted variables with history, organizations and roles, monorepos, the command line, the web app, GitHub sign-in, sync to GitHub Actions secrets, approvals, two-factor, and the AWS stack.

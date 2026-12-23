@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/brittytino/envx/security
+    about: Please don't write details into a public issue.
+  - name: A question
+    url: https://github.com/brittytino/envx/discussions
+    about: Ask how to do something, or talk about an idea.
+  - name: Documentation
+    url: https://envx.tinobritty.in/docs
+    about: Guides for users, admins and developers.

@@ -2,7 +2,9 @@
 
 ![Three Renaissance scholars crowded around a glowing laptop, with the words One .env for everyone](docs/cover.jpg)
 
-**[Website](https://envx.tinobritty.in)** · **[Getting started](docs/GETTING-STARTED.md)** · [Deploy on AWS](docs/DEPLOY-AWS.md) · [For admins](docs/ADMIN.md) · [GitHub](docs/GITHUB.md) · [Hosting providers](docs/HOSTING.md) · [Claude](docs/CLAUDE-CONNECTOR.md) · [Commands](docs/CLI.md)
+[![Stars](https://img.shields.io/github/stars/brittytino/envx?label=stars&color=ff0000)](https://github.com/brittytino/envx/stargazers) [![Forks](https://img.shields.io/github/forks/brittytino/envx?label=forks&color=ff0000)](https://github.com/brittytino/envx/forks) [![Release](https://img.shields.io/github/v/release/brittytino/envx?color=ff0000)](https://github.com/brittytino/envx/releases) [![Tests](https://github.com/brittytino/envx/actions/workflows/ci.yml/badge.svg)](https://github.com/brittytino/envx/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-0d0806)](LICENSE)
+
+**[Website](https://envx.tinobritty.in)** · **[Documentation](https://envx.tinobritty.in/docs)** · **[Getting started](docs/GETTING-STARTED.md)** · [Deploy on AWS](docs/DEPLOY-AWS.md) · [For admins](docs/ADMIN.md) · [GitHub](docs/GITHUB.md) · [Hosting providers](docs/HOSTING.md) · [Claude](docs/CLAUDE-CONNECTOR.md) · [Commands](docs/CLI.md)
 
 **One .env for everyone: your team, your servers and your builds. Free, open source, one small program you host yourself.**
 
@@ -243,14 +245,14 @@ gh attestation verify oci://ghcr.io/brittytino/envx:v0.5.0 --repo brittytino/env
 
 Found a security problem? [SECURITY.md](SECURITY.md).
 
-## Develop
+## Contribute
 
 ```bash
-make test        # vet + unit/integration tests
 make run         # build and start on :8080
-make release     # cross-compile into ./dist
+make test        # vet and all tests
 ```
-Layout: `internal/server` (API), `internal/github` (GitHub client), `internal/hosting` (Vercel, AWS and the others), `internal/cli`, `internal/vault` (crypto), `internal/db` (SQLite + migrations), `web/` (UI, embedded). See [docs/PLAN.md](docs/PLAN.md) for the roadmap.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the folders and how to send a change. [How it is built](https://envx.tinobritty.in/docs/how-it-is-built) explains the parts. What changed is in the [changelog](CHANGELOG.md), and what is planned in the [plan](docs/PLAN.md#7-roadmap). Questions and ideas are welcome in [Discussions](https://github.com/brittytino/envx/discussions).
 
 ## License
 

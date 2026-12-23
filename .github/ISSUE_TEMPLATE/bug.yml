@@ -1,0 +1,22 @@
+name: Something doesn't work
+description: Report a problem with the server, the web app or the command
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Leave out values, tokens and setup links.** For a security problem, use the Security tab instead."
+  - type: textarea
+    id: what
+    attributes: { label: "What happened?", description: "What did you do, what did you expect, and what did you get? Copy error messages as text." }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: Version, description: "The output of envx version. For the server, see Server → Status.", placeholder: envx 0.5.0 }
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes: { label: "Where?", options: [Command line, Web app, Server or installation, AWS stack, GitHub or hosting sync, Claude connector, Guides or website] }
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: System, placeholder: "Windows 11, or Ubuntu 24.04 with Docker" }
