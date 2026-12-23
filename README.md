@@ -43,7 +43,9 @@ envx run -- npm run dev        # variables are injected; nothing is written to d
 
 Things that usually sit behind an enterprise plan. Here they are part of the one free version. Guide: **[docs/ADMIN.md](docs/ADMIN.md)**.
 
-![The console: use, what needs attention, and every section an admin needs](docs/console.png)
+![The start page of an organization: what needs you, quick actions and all projects](docs/home.png)
+
+![The overview: how often variables were read, and what needs attention first](docs/console.png)
 
 | | |
 |---|---|

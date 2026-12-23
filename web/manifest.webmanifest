@@ -4,7 +4,7 @@
   "description": "Shared environment variables for your whole team",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#ff0000",
-  "theme_color": "#ff0000",
+  "background_color": "#0d0806",
+  "theme_color": "#0d0806",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
 }

@@ -8,7 +8,7 @@ function authCard(title, sub, fields, submitLabel, onSubmit, footer, extra) {
     const b = form.querySelector('button[type=submit]'); b.disabled = true;
     try { await onSubmit(); } catch (x) { err.textContent = x.message; } finally { b.disabled = false; }
   } }, fields, err, h('button', { class: 'primary full', type: 'submit' }, submitLabel));
-  return h('div', { class: 'first' }, h('div', { class: 'art', 'aria-hidden': 'true' }, h('img', { src: 'art.webp', alt: '' }), h('p', null, 'One .', h('em', null, 'en'), 'v for everyone')), h('main', { class: 'desk' },
+  return h('div', { class: 'first' }, h('div', { class: 'art', 'aria-hidden': 'true' }, h('img', { src: 'art.webp', alt: '' }), h('p', null, 'One .env for everyone')), h('main', { class: 'desk' }, themeButton(), h('span', { class: 'mark' }, 'env/x'),
     h('h1', null, title), h('p', { class: 'muted' }, sub), extra || null, form, h('p', { class: 'small muted' }, footer)));
 }
 // The other ways to sign in, above the form.
@@ -116,15 +116,21 @@ function twoFactor() {
   };
   draw(); return box;
 }
+function themeChoice() {
+  const box = h('div', { class: 'seg', role: 'group', 'aria-label': 'Appearance' }, Object.entries(THEMES).map(([k, t]) => h('button', { type: 'button', 'data-t': k, onclick: () => { theme(k); mark(); document.querySelectorAll('.theme').forEach((x) => x.draw()); } }, t)));
+  const mark = () => box.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.t === theme().choice)));
+  box.draw = mark; box.classList.add('theme-choice'); mark(); return box;
+}
 async function pageAccount() {
   const cur = h('input', { type: 'password', autocomplete: 'current-password' }), nw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'At least 10 characters' });
   const ids = await api('GET', '/me/identities'), again = stay(() => pageAccount()), has = (p) => ids.identities.some((i) => i.provider === p), ssoIn = ids.identities.some((i) => i.provider !== 'github');
   const link = (kind) => async () => { location.href = (await api('POST', '/me/identities/' + kind)).url; };
   const devices = h('div'), drawDevices = async () => {
     const { sessions } = await api('GET', '/me/sessions');
-    devices.replaceChildren(table(['Device', 'Signed in with', 'Last used', ''], sessions.map((s) => [h('div', null, h('b', null, s.kind === 'cli' ? 'Terminal' : 'Browser'), s.current ? [' ', pill('this one', 'gray')] : null, h('div', { class: 'muted small wrapany' }, s.name)), s.method || '—', h('div', null, when(s.last_used || s.created_at), s.ip ? h('div', { class: 'muted small' }, s.ip) : null), s.current ? '' : btn('Sign out', async () => { await api('DELETE', '/me/sessions/' + s.id); drawDevices(); }, 'sm danger')])));
+    devices.replaceChildren(table(['Device', 'Signed in with', 'Last used', ''], sessions.map((s) => [h('div', { class: 'who' }, h('span', { class: 'dot' }, icon(s.kind === 'cli' ? 'terminal' : 'monitor')), h('div', null, h('b', null, s.kind === 'cli' ? 'Terminal' : 'Browser'), s.current ? [' ', pill('this one', 'gray')] : null, h('div', { class: 'muted small wrapany' }, s.name))), s.method || '—', h('div', null, when(s.last_used || s.created_at), s.ip ? h('div', { class: 'muted small' }, s.ip) : null), s.current ? '' : btn('Sign out', async () => { await api('DELETE', '/me/sessions/' + s.id); drawDevices(); }, 'sm danger')])));
   };
-  mount(layout(null, h('div', { class: 'row head' }, h('div', { class: 'grow' }, h('h1', null, S.me.user.name || 'Account'), h('p', { class: 'muted' }, S.me.user.email)), btn('Sign out', () => signOut())),
+  mount(layout(null, h('div', { class: 'head' }, avatar(S.me.user.name || S.me.user.email, 'badge'), h('div', { class: 'grow' }, h('h1', null, S.me.user.name || 'Account'), h('p', { class: 'muted' }, S.me.user.email)), h('div', { class: 'row' }, btn('Sign out', () => signOut(), '', 'exit'))),
+    section('Appearance', 'Only on this device.', null, themeChoice()),
     section('Two-factor', null, null, twoFactor()),
     ids.identities.length || ids.github || S.cfg.sso ? section('Other ways to sign in', null, null, table(['Account', 'Connected', ''], ids.identities.map((i) => [h('div', null, h('b', null, i.name), h('div', { class: 'muted small' }, i.login)), when(i.created_at), btn('Disconnect', async () => { await api('DELETE', '/me/identities/' + enc(i.provider)); again(); }, 'sm danger')]), 'None. You use your password.'),
       h('div', { class: 'row', style: 'margin-top:1rem' }, ids.github && !has('github') ? btn('Connect GitHub', link('github')) : null, S.cfg.sso && !ssoIn ? btn('Connect ' + S.cfg.sso.name, link('sso')) : null)) : null,

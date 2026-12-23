@@ -1,8 +1,8 @@
 'use strict';
 /* Running the server. Server admins manage accounts and settings; they never get to see anybody's variables here. */
 
-const SERVER = [['', [['', 'Status'], ['guide', 'Getting started'], ['accounts', 'Accounts'], ['orgs', 'Organizations'], ['mail', 'E-mail'], ['github', 'GitHub sign-in'], ['sso', 'Single sign-on'], ['log', 'Server log']]]];
-const serverPage = (active, title, sub, actions, ...body) => mount(layout(null, h('div', { class: 'console own' }, ...sideNav(SERVER, '/server', active, 'Server'), h('div', { class: 'pane' }, h('div', { class: 'row head' }, h('div', { class: 'grow' }, h('h1', null, title), sub ? h('p', { class: 'muted' }, sub) : null), actions || null), ...body))));
+const SERVER = [['', 'Status', 'server'], ['guide', 'Getting started', 'compass'], ['accounts', 'Accounts', 'people'], ['orgs', 'Organizations', 'layers'], ['mail', 'E-mail', 'mail'], ['github', 'GitHub sign-in', 'git'], ['sso', 'Single sign-on', 'id'], ['log', 'Server log', 'log']];
+const serverPage = (active, title, sub, actions, ...body) => mount(layout(null, chips(SERVER, '/server', active), pageHead((SERVER.find(([k]) => k === active) || [])[2], title, sub, actions), h('div', { class: 'pane' }, ...body)));
 const size = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1000)) + ' kB');
 
 async function pageServer(tab) {
@@ -16,7 +16,7 @@ async function serverStatus() {
   const up = d.uptime < 3600 ? Math.round(d.uptime / 60) + ' min' : d.uptime < 172800 ? Math.round(d.uptime / 3600) + ' hours' : Math.round(d.uptime / 86400) + ' days';
   serverPage('', 'Server', `envx ${d.version}, running for ${up}`, null,
     d.warnings.length ? h('div', null, d.warnings.map((w) => h('p', { class: 'live-note' + (w.level === 'bad' ? ' bad' : '') }, icon('warn'), w.text))) : h('p', null, h('span', { class: 'yes' }, icon('check')), ' Nothing needs you.'),
-    h('div', { class: 'figs' }, [[num(d.users), 'Accounts'], [num(d.orgs), 'Organizations'], [num(d.projects), 'Projects'], [num(d.variables), 'Variables']].map(([n, l]) => h('div', { class: 'fig' }, h('span', null, l), h('b', null, n)))),
+    h('div', { class: 'figs' }, figure('people', num(d.users), 'Accounts', null, '/server/accounts', 'ink'), figure('layers', num(d.orgs), 'Organizations', null, '/server/orgs'), figure('folder', num(d.projects), 'Projects'), figure('code', num(d.variables), 'Variables')),
     section('Who can come in', null, null, h('div', { class: 'rule' }, h('div', null, h('label', { for: 'r-signup' }, 'New accounts'), h('p', { class: 'muted small' }, 'On the internet, keep this on invitation only.')), h('div', { class: 'ctl' }, pick([['invite', 'By invitation only'], ['open', 'Anybody can sign up']], d.signup, { id: 'r-signup', onchange: set('signup') }))),
       h('div', { class: 'rule' }, h('div', null, h('label', { for: 'r-orgs' }, 'New organizations'), h('p', { class: 'muted small' }, 'A company usually needs only one.')), h('div', { class: 'ctl' }, pick([['anyone', 'Everybody can create one'], ['admin', 'Only server admins']], d.org_create, { id: 'r-orgs', onchange: set('org_create') })))),
     section('Backup', b.hours ? `Every ${plural(b.hours, 'hour')}, the last ${b.keep} are kept in ${b.dir}.` : 'Automatic backups are off. Set ENVX_BACKUP_DIR to turn them on.', b.dir ? btn('Back up now', async () => { const r = await api('POST', '/admin/backup'); if (!r.ok) throw new Error(r.error || 'The backup failed'); toast(`Saved ${size(r.bytes)}`); serverStatus(); }) : null,

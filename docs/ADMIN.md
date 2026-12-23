@@ -2,14 +2,14 @@
 
 New server? Start with [GETTING-STARTED.md](GETTING-STARTED.md).
 
-Everything here is in the **Console** of your organization in the web app. Admins and owners see it. All of it is free.
+Everything here is in the menu of your organization in the web app. Admins and owners see it. All of it is free.
 
 ## The first hour
 
-1. **Invite people** (Console → People → Invite). Paste up to 100 addresses at once. Without e-mail set up you get links to send yourself.
-2. **Set the rules** (Console → Rules). Good ones to start with: *Everybody needs two-factor*, *Main always needs a second person*, *Tokens must expire*.
+1. **Invite people** (People → Invite). Paste up to 100 addresses at once. Without e-mail set up you get links to send yourself.
+2. **Set the rules** (Rules). Good ones to start with: *Everybody needs two-factor*, *Main always needs a second person*, *Tokens must expire*.
 3. **Make a second owner**, so that nobody is locked out when one of you is away.
-4. **Add an alert** (Console → Integrations) to a Slack or Discord channel.
+4. **Add an alert** (Integrations) to a Slack or Discord channel.
 5. **Look at the overview.** "What needs you" lists what is worth fixing, most urgent first, with a link to the place where you fix it.
 
 ## Who can do what
@@ -30,7 +30,7 @@ Everything here is in the **Console** of your organization in the web app. Admin
 
 ## When somebody leaves
 
-Console → People → the person → **Remove**. They are signed out everywhere at once. envx then asks two things:
+People → the person → **Remove**. They are signed out everywhere at once. envx then asks two things:
 
 - **Their tokens:** stop them, or take them over so that nothing breaks.
 - **What they know:** envx lists the values they have seen or typed in that haven't changed since, and puts them on *Values to replace*. A value leaves that list when you save a new one.
@@ -61,11 +61,11 @@ Console → People → the person → **Remove**. They are signed out everywhere
 
 ## Hosting providers
 
-Project → Settings → *Hosting providers* sends variables to Vercel, AWS and seven others after every change. *Console → Integrations* lists all of them, their state, and whose token each one uses. [More](HOSTING.md)
+Project → Settings → *Hosting providers* sends variables to Vercel, AWS and seven others after every change. *Integrations* lists all of them, their state, and whose token each one uses. [More](HOSTING.md)
 
 ## When a provider is hacked
 
-**Console → Breaches → Start a list.** Choose the provider, and envx lists every variable it sent there and didn't delete there again, also from connections, projects and variables that you removed since. For another service, such as Stripe, it finds variables by words in their name or note.
+**Breaches → Start a list.** Choose the provider, and envx lists every variable it sent there and didn't delete there again, also from connections, projects and variables that you removed since. For another service, such as Stripe, it finds variables by words in their name or note.
 
 1. Skip what is no secret.
 2. For each of the others: make a new key at the provider, save it in envx, then switch the old one off at the provider.

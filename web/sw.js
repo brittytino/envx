@@ -1,6 +1,6 @@
 // Minimal service worker: caches the app shell only. API calls are never cached.
-const CACHE = 'envx-shell-v5';
-const SHELL = ['./', 'index.html', 'core.js', 'charts.js', 'qr.js', 'org.js', 'project.js', 'settings.js', 'connect.js', 'admin.js', 'server.js', 'account.js', 'app.js', 'style.css', 'icon.svg', 'serif.woff2', 'manrope.woff2'];
+const CACHE = 'envx-shell-v6';
+const SHELL = ['./', 'index.html', 'theme.js', 'icons.js', 'core.js', 'nav.js', 'charts.js', 'qr.js', 'org.js', 'project.js', 'settings.js', 'connect.js', 'admin.js', 'server.js', 'account.js', 'app.js', 'style.css', 'icon.svg', 'sans.woff2', 'mono.woff2'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));

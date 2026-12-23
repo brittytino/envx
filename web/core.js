@@ -3,7 +3,7 @@
    so a value can never become markup. This file has the helpers that every page uses. */
 
 const $app = document.getElementById('app');
-const S = { me: null, cfg: null, inbox: { org: '', n: 0, at: 0 } };
+const S = { me: null, cfg: null, navTop: 0, inbox: { org: '', n: 0, at: 0 } };
 
 // ---------- building the page ----------
 function h(tag, props, ...kids) {
@@ -23,14 +23,6 @@ function h(tag, props, ...kids) {
   kids.forEach(add);
   return el;
 }
-// One drawn icon set (24px grid, 1.5 stroke) so nothing depends on the system's emoji.
-const ICONS = {
-  eye: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 9.2a2.8 2.8 0 1 0 0 5.6 2.8 2.8 0 0 0 0-5.6z', copy: 'M9 9h11v11H9zM5 15H4V4h11v1', edit: 'M4 20l1-4L16.5 4.5l3 3L8 19zM14.5 6.5l3 3',
-  history: 'M4 5v5h5M4.6 10A8 8 0 1 1 4 13M12 8v5l3 2', branch: 'M5 4v8a4 4 0 0 0 4 4h10M15 12l4 4-4 4', lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3', plus: 'M12 5v14M5 12h14', paste: 'M12 15V4M8 8l4-4 4 4M5 14v6h14v-6',
-  people: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-4 3-6 6.5-6s5.9 2 6.5 6M16 4.500a3.3 3.3 0 0 1 0 6.200M18 14.500c2 .9 3.2 2.8 3.5 5.5', log: 'M5 4h14v16H5zM8.5 9h7M8.5 13h7M8.5 17h4', user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.500c.8-4.2 3.5-6 7.5-6s6.7 1.8 7.5 6',
-  check: 'M5 12.500l4.5 4.500L19 7', close: 'M6 6l12 12M18 6L6 18', arrow: 'M5 12h14M13 6l6 6-6 6', shield: 'M12 3l7.5 3v5.500c0 4.5-3 7.7-7.5 9.5-4.5-1.8-7.5-5-7.5-9.500V6z',
-  inbox: 'M4 13l3-8h10l3 8v6H4zM4 13h5l1.500 2.500h3L15 13h5', warn: 'M12 4l9 16H3zM12 10v4.500M12 17.300v.2', trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13', down: 'M12 4v11M8 11.500l4 4 4-4M5 20h14', server: 'M4 5h16v6H4zM4 13h16v6H4zM7.500 8h.1M7.500 16h.1', up: 'M12 19V6M7 11l5-5 5 5', key: 'M8 15a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 11h9v4M17 11v3',
-};
 function icon(name, cls) {
   const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'i' + (cls ? ' ' + cls : '')); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p);
@@ -186,43 +178,25 @@ const orgRole = (slug) => orgOf(slug).role || 'viewer';
 const isOrgAdmin = (slug) => rank(orgRole(slug)) >= rank('admin');
 const levelText = { write: 'change', 'read and propose': 'read, propose', propose: 'propose', read: 'read', none: '—' };
 
-// ---------- frame ----------
-function layout(org, ...content) {
-  const sel = h('select', { 'aria-label': 'Organization', onchange: (e) => {
-    if (e.target.value === '__new') { e.target.value = org || ''; newOrgModal(); } else go('/o/' + e.target.value);
-  } },
-    org ? null : h('option', { value: '', selected: true }, 'Choose…'),
-    S.me.orgs.map((o) => h('option', { value: o.slug, selected: o.slug === org }, o.name)),
-    h('option', { value: '__new' }, 'New organization…'));
-  const team = org && orgOf(org).slug && !orgOf(org).personal;
-  const page = h('div', null,
-    h('a', { class: 'skip', href: '#main', onclick: (e) => { e.preventDefault(); document.getElementById('main').focus(); } }, 'Skip to the page'),
-    h('header', { class: 'top' },
-      h('a', { class: 'brand', href: '#/', 'aria-label': 'envx, home' }, h('span', { class: 'mark' }, 'env/x')),
-      sel, h('span', { class: 'spacer' }),
-      team ? h('a', { href: `#/o/${org}/inbox`, class: 'btn sm ghost', id: 'inbox-link', 'aria-label': 'Inbox' }, icon('inbox'), h('span', { class: 'wide' }, 'Inbox')) : null,
-      S.me.server_admin ? h('a', { href: '#/server', class: 'btn sm ghost', 'aria-label': 'Server' }, icon('server'), h('span', { class: 'wide' }, 'Server')) : null,
-      h('a', { href: '#/account', class: 'btn sm ghost', title: S.me.user.email, 'aria-label': 'Account' }, icon('user'), h('span', { class: 'wide' }, 'Account'))),
-    h('main', { class: 'wrap', id: 'main', tabindex: '-1' }, ...content));
-  if (team) queueMicrotask(() => countInbox(org));
-  return page;
+// ---------- parts of a page ----------
+// The top of a page: a round icon, the title, one line about it, and what you can do.
+const pageHead = (ic, title, sub, actions) => h('div', { class: 'head' }, ic ? h('span', { class: 'badge' }, icon(ic)) : null, h('div', { class: 'grow' }, h('h1', null, title), sub ? h('p', { class: 'muted' }, sub) : null), actions ? h('div', { class: 'row' }, actions) : null);
+// What kind of value a name stands for. It only picks a picture.
+function kindOf(key, value) {
+  const k = key.toUpperCase(), v = value || '';
+  if (/DATABASE|REDIS|MONGO|POSTGRES|MYSQL|SQLITE|^DB_|_DB$|^PG/.test(k)) return 'db';
+  if (/STRIPE|RAZORPAY|PAYPAL|PAYMENT|BILLING/.test(k)) return 'card';
+  if (/SMTP|MAIL|SENDGRID|RESEND|BREVO/.test(k)) return 'mail';
+  if (/SENTRY|LOG|DEBUG|TRACE/.test(k)) return 'bug';
+  if (/OPENAI|ANTHROPIC|CLAUDE|GEMINI|LLM|MODEL/.test(k)) return 'bot';
+  if (/SECRET|TOKEN|PASS|PWD|PRIVATE|CREDENTIAL|SALT|KEY/.test(k)) return 'key';
+  if (/URL|URI|HOST|DOMAIN|ORIGIN|ENDPOINT|WEBHOOK/.test(k)) return 'globe';
+  if (/^(true|false|on|off|yes|no)$/i.test(v) || /^(FEATURE|ENABLE|DISABLE|USE)_|_ENABLED$/.test(k)) return 'toggle';
+  if (/^-?\d+(\.\d+)?$/.test(v) || /PORT|LIMIT|COUNT|TIMEOUT|SIZE/.test(k)) return 'hash';
+  return 'text';
 }
-// The number on the inbox. It is only a hint, so it is asked for at most twice a minute.
-async function countInbox(org, fresh) {
-  if (fresh || S.inbox.org !== org || Date.now() - S.inbox.at > 30000) {
-    S.inbox = { org, n: S.inbox.org === org ? S.inbox.n : 0, at: Date.now() };
-    try { S.inbox.n = (await api('GET', `/orgs/${enc(org)}/inbox`)).todo; } catch { return; }
-  }
-  const a = document.getElementById('inbox-link'); if (!a) return;
-  a.querySelector('.count')?.remove();
-  if (S.inbox.n) { a.append(h('span', { class: 'count' }, S.inbox.n)); a.setAttribute('aria-label', `Inbox, ${S.inbox.n} waiting for you`); }
-}
-// The pages of one organization.
-function orgHead(org, active) {
-  const o = orgOf(org);
-  const tabs = [['', 'Projects'], o.personal ? null : ['inbox', 'Inbox'], isOrgAdmin(org) ? ['admin', 'Console'] : ['people', 'People']].filter(Boolean);
-  return h('nav', { class: 'subnav', 'aria-label': o.name }, tabs.map(([k, label]) => h('a', { href: `#/o/${org}${k ? '/' + k : ''}`, class: active === k ? 'on' : '', 'aria-current': active === k ? 'page' : null }, label)));
-}
+// Dev is the painter at work, stage the full workshop, main the gallery where everybody can see it.
+const picture = (slug, i) => (/^(dev|local)/.test(slug) ? 'dev' : /^(main|prod|live)/.test(slug) ? 'main' : /^(stag|test|preview|qa|uat)/.test(slug) ? 'stage' : ['dev', 'stage', 'main'][i % 3]) + '.webp';
 
 function newOrgModal() {
   const name = h('input', { placeholder: 'Acme Inc', maxlength: 60 });

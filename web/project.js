@@ -5,11 +5,13 @@ const isLive = (e) => ['main', 'production'].includes(e.slug);
 const canSend = (e) => (e.can_read && e.can_write) || e.can_propose;
 const saved = (r, msg) => toast(r && r.pending ? 'Sent for approval. A teammate has to approve it.' : msg);
 
+const repoLine = (u) => (u ? h('p', { class: 'muted' }, /^https?:\/\//.test(u) ? h('a', { href: u, target: '_blank', rel: 'noopener noreferrer', class: 'muted' }, u.replace(/^https?:\/\//, '')) : u) : null);
 function projectHead(org, proj, meta, active) {
+  requestAnimationFrame(() => { const nav = document.querySelector('.subnav'), on = nav?.querySelector('.on'); if (on) nav.scrollLeft = on.offsetLeft - 60; }); // on a phone the row is longer than the screen
   const tabs = [['', 'Variables'], ['compare', 'Compare'], ['changes', 'Changes'], ['history', 'History'], ['settings', 'Settings']];
   return [
     h('div', { class: 'small muted crumbs' }, linkTo('/o/' + org, meta.org.name), ' / '),
-    h('h1', null, meta.project.name, meta.project.restricted ? [' ', h('span', { class: 'small', title: 'Only people who were added can open it' }, icon('lock'))] : null),
+    h('div', { class: 'head', style: 'margin-bottom:0' }, avatar(meta.project.name, 'badge'), h('div', { class: 'grow' }, h('h1', null, meta.project.name, meta.project.restricted ? [' ', h('span', { title: 'Only people who were added can open it' }, icon('lock'))] : null), repoLine(meta.project.repo_url))),
     h('nav', { class: 'subnav', 'aria-label': meta.project.name }, tabs.map(([k, label]) =>
       h('a', { href: `#/o/${org}/p/${proj}` + (k ? '/' + k : ''), class: active === k ? 'on' : '', 'aria-current': active === k ? 'page' : null }, label))),
   ];
@@ -17,7 +19,7 @@ function projectHead(org, proj, meta, active) {
 // The dev -> stage -> main steps. They look and work the same on every page.
 const envSteps = (envs, cur, onpick) => h('div', { class: 'tabs' }, envs.map((e, i) => [i ? h('i', { 'aria-hidden': 'true' }) : null, h('button', {
   type: 'button', 'aria-pressed': String(e.slug === cur.slug), class: 'tab' + (e.slug === cur.slug ? ' on' : '') + (isLive(e) ? ' live' : '') + (e.can_read ? '' : ' lock'), onclick: () => onpick(e.slug),
-}, e.can_read ? null : icon('lock'), e.name)]));
+}, h('img', { src: picture(e.slug, i), alt: '' }), e.can_read ? null : icon('lock'), h('span', null, h('b', null, e.name), h('small', null, !e.can_read ? 'Locked' : e.approval ? 'Needs approval' : isLive(e) ? 'Live app' : i ? 'Testing' : 'Development')))]));
 const serviceSelect = (meta, svc, onpick, first) => (meta.services.length ? h('select', { 'aria-label': 'Service', onchange: (e) => onpick(e.target.value) },
   h('option', { value: '' }, first || 'Shared (all services)'), meta.services.map((s) => h('option', { value: s.name, selected: s.name === svc }, s.name + (s.path ? '  ·  ' + s.path : '')))) : null);
 
@@ -56,7 +58,7 @@ async function pageProject(org, proj, tab, query) {
 
   function locked() {
     const ask = S.me && !meta.org.personal;
-    return h('div', { class: 'blank' }, h('h2', null, curEnv.name + ' is locked'), h('p', null, `Only ${curEnv.read_role}s can see these values.`, curEnv.can_propose ? ' You can still propose a change. An admin sees it and decides.' : ask ? ' If you need them for a while, ask.' : ''),
+    return h('div', { class: 'blank ' + picture(curEnv.slug, envs.indexOf(curEnv)).slice(0, -5) }, h('h2', null, curEnv.name + ' is locked'), h('p', null, `Only ${curEnv.read_role}s can see these values.`, curEnv.can_propose ? ' You can still propose a change. An admin sees it and decides.' : ask ? ' If you need them for a while, ask.' : ''),
       h('div', { class: 'row' }, curEnv.can_propose ? h('button', { type: 'button', class: 'primary', onclick: () => editModal(null) }, 'Propose a change') : null,
         ask ? h('button', { type: 'button', onclick: () => askModal(org, proj, meta, curEnv) }, icon('key'), 'Ask for access') : null));
   }
@@ -71,7 +73,7 @@ async function pageProject(org, proj, tab, query) {
   // An empty environment explains the next step instead of just being empty.
   function blank() {
     const before = envs[envs.indexOf(curEnv) - 1];
-    if (before) return h('div', { class: 'blank' }, h('h2', null, curEnv.name + ' is empty'),
+    if (before) return h('div', { class: 'blank ' + picture(curEnv.slug, envs.indexOf(curEnv)).slice(0, -5) }, h('h2', null, curEnv.name + ' is empty'),
       h('p', null, before.can_read && canSend(curEnv) ? `Bring the variables over from ${before.name}, and give the ones that differ their own value.` : 'Nothing here yet.'),
       before.can_read && canSend(curEnv) ? h('button', { type: 'button', class: 'primary', onclick: () => nav(before.slug, svc) }, 'Start from ' + before.name) : null);
     const step = (n, t, ...x) => h('li', null, h('span', { class: 'n' }, n), h('div', null, h('h3', null, t), ...x));
@@ -94,7 +96,7 @@ async function pageProject(org, proj, tab, query) {
     eye.setAttribute('aria-pressed', 'false');
     val.onclick = toggle;
     const inherited = svc && it.scope === 'shared', late = it.due_at && it.due_at * 1000 < Date.now();
-    return h('div', { class: 'var' },
+    return h('div', { class: 'var' }, h('span', { class: 'dot', 'aria-hidden': 'true' }, icon(kindOf(it.key, it.value))),
       h('div', { class: 'k' }, it.key, ' ', svc ? pill(inherited ? 'shared' : svc, inherited ? 'gray' : '') : null, mine ? [' ', h('button', { type: 'button', class: 'pill mine', title: 'You have your own value. Others don’t see it.', onclick: () => ownModal(it) }, 'you use your own')] : null),
       val,
       h('div', { class: 'acts' },
@@ -105,7 +107,7 @@ async function pageProject(org, proj, tab, query) {
         iconBtn('history', 'History of ' + it.key, () => historyModal(it))),
       h('div', { class: 'meta' }, it.note ? h('span', { class: 'note' }, it.note) : null,
         it.flagged ? h('span', { class: 'warned' }, icon('warn'), 'Needs a new value: ' + it.flagged) : it.due_at ? h('span', { class: late ? 'warned' : '' }, late ? icon('warn') : null, (late ? 'New value was due ' : 'New value due ') + day(it.due_at)) : null,
-        h('span', null, `Version ${it.version} · ${it.updated_by || 'unknown'} · `, when(it.updated_at))));
+        h('span', { title: `Version ${it.version}, by ${it.updated_by || 'unknown'}` }, (it.updated_by || 'unknown').split('@')[0] + ' · ', when(it.updated_at))));
   }
 
   function editModal(it, override, name) {
@@ -327,7 +329,7 @@ async function pageCompare(org, proj, meta, query) {
   const grid = d.keys.length ? h('div', { class: 'scroll' }, h('table', { class: 'matrix' },
     h('thead', null, h('tr', null, h('th', null, 'Variable'), d.envs.map((e) => h('th', null, by[e] ? by[e].name : e)))),
     h('tbody', null, (only ? missing : d.keys).map((k) => h('tr', null, h('td', null, name(k)), d.envs.map((e) => cell(k, e)))))))
-    : h('div', { class: 'blank' }, h('h2', null, 'Nothing to compare yet'), h('p', null, 'Add variables to one environment and gaps in the others show up here.'));
+    : h('div', { class: 'blank stage' }, h('h2', null, 'Nothing to compare yet'), h('p', null, 'Add variables to one environment and gaps in the others show up here.'));
   mount(layout(org, ...projectHead(org, proj, meta, 'compare'),
     h('div', { class: 'row bar' }, h('p', { class: 'grow muted' }, !d.keys.length ? '' : missing.length ? `${plural(missing.length, 'variable')} missing somewhere. Values can differ, names shouldn’t.` : 'Every environment has the same names.', gaps ? h('b', { class: 'warned' }, ` ${plural(gaps, 'required value')} missing.`) : null),
       missing.length ? h('label', { class: 'check', style: 'margin:0' }, h('input', { type: 'checkbox', checked: only, onchange: (e) => go(url(e.target.checked)) }), 'Only missing') : null, serviceSelect(meta, svc, (s) => go(url(only, s)), 'Shared only')),
@@ -357,10 +359,10 @@ async function pageChanges(org, proj, meta) {
   const { changes } = await api('GET', `/orgs/${enc(org)}/projects/${enc(proj)}/changes`);
   mount(layout(org, ...projectHead(org, proj, meta, 'changes'),
     changes.length ? h('div', { class: 'items' }, changes.map((c) => h('div', { class: 'item' },
-      h('div', null, h('b', null, c.env, ' · ', c.service || 'shared'), h('div', { class: 'small mono wrapany' }, c.summary), c.note ? h('p', { class: 'said' }, c.note) : null, h('div', { class: 'muted small' }, c.created_by + ' · ', when(c.created_at),
-        c.status === 'pending' ? null : [` · ${c.status === 'rejected' ? 'declined' : c.status} by ${c.reviewed_by}`, c.review_note ? `: ${c.review_note}` : ''])),
+      h('div', { class: 'who' }, avatar(c.created_by, 'soft'), h('div', null, h('b', null, c.env, ' · ', c.service || 'shared'), h('div', { class: 'small mono wrapany' }, c.summary), c.note ? h('p', { class: 'said' }, c.note) : null, h('div', { class: 'muted small' }, c.created_by + ' · ', when(c.created_at),
+        c.status === 'pending' ? null : [` · ${c.status === 'rejected' ? 'declined' : c.status} by ${c.reviewed_by}`, c.review_note ? `: ${c.review_note}` : '']))),
       h('div', { class: 'row' }, c.status === 'pending' ? btn(c.can_review ? 'Review' : 'View', () => reviewChange(org, proj, c, () => pageChanges(org, proj, meta)), c.can_review ? 'primary' : '') : pill(c.status === 'rejected' ? 'declined' : c.status, 'gray')))))
-      : h('div', { class: 'blank' }, h('h2', null, 'Nothing is waiting'), h('p', null, 'When approval is on for an environment, changes wait here until a second person says yes. Main is a good place to start.'), rank(meta.role) >= rank('admin') ? linkBtn(`/o/${org}/p/${proj}/settings`, 'Open settings') : null)));
+      : h('div', { class: 'blank main' }, h('h2', null, 'Nothing is waiting'), h('p', null, 'When approval is on for an environment, changes wait here until a second person says yes. Main is a good place to start.'), rank(meta.role) >= rank('admin') ? linkBtn(`/o/${org}/p/${proj}/settings`, 'Open settings') : null)));
 }
 
 // ---------- history: go back to any moment ----------

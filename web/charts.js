@@ -93,3 +93,15 @@ function meter(parts, max, label) {
   const total = parts.reduce((n, [, v]) => n + v, 0);
   return h('div', { class: 'meter', title: label || null }, h('div', { class: 'track' }, parts.filter(([, v]) => v).map(([c, v]) => h('i', { class: c, style: `width:${(v / (max || 1)) * 100}%` }))), h('span', null, num(total)));
 }
+
+// How much of something is done, as a ring with the numbers inside.
+function ring(done, all, small) {
+  const r = 42, len = 2 * Math.PI * r, part = all ? done / all : 1;
+  return h('div', { class: 'ring' + (small ? ' small' : ''), role: 'img', 'aria-label': `${done} of ${all}` }, svg('svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' }, svg('circle', { cx: 50, cy: 50, r }), part ? svg('circle', { cx: 50, cy: 50, r, 'stroke-dasharray': `${len * part} ${len}` }) : null),
+    h('div', { 'aria-hidden': 'true' }, h('b', null, small ? `${done}/${all}` : done), small ? null : h('span', null, `of ${all} passed`)));
+}
+// A few days as small bars, only to show the shape. The number is next to it.
+function spark(daily, of) {
+  const v = daily.map(of), max = Math.max(1, ...v);
+  return h('div', { class: 'spark', 'aria-hidden': 'true' }, daily.map((d, i) => h('i', { style: `height:${Math.max(6, (v[i] / max) * 100)}%`, title: `${utcDay(d.day)}: ${num(v[i])}` })));
+}

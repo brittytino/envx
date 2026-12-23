@@ -4,7 +4,11 @@ What each version added, newest first. To update, run the command you installed 
 
 ## Next
 
-- The painting on the sign-in page fills wide screens.
+- **A new look for the web app.** A sidebar on the computer, a bar at the bottom on the phone, larger text and an icon for everything.
+- **Dark and light theme.** Switch in the sidebar, on the sign-in page or under *Account*. It can also follow your device.
+- **A start page for each organization:** what needs you, the most used actions, all projects and the last 7 days.
+- **Search:** Ctrl K (⌘ K on a Mac) opens any page, project or action.
+- **Changed:** the *Console* is gone. Its pages are in the menu now, under *People*, *Security* and *Setup*.
 
 ## v0.5.0 (23 December 2026)
 

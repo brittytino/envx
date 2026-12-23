@@ -35,7 +35,7 @@ Claude on the web needs a public `https://` address. Claude Code also works with
 
 - Claude acts **as you**. It can't open what you can't open, and where main needs a second person, it can only file a request.
 - Everything it does is in the activity log, marked *through Claude*.
-- An organization decides for itself: *Console → Rules → Claude and other AI apps* allows it, limits it to names, or turns it off. That counts at once, also for existing connections.
+- An organization decides for itself: *Rules → Claude and other AI apps* allows it, limits it to names, or turns it off. That counts at once, also for existing connections.
 - *Account → Claude and other AI apps* shows what is connected, and disconnects it.
 - Only claude.ai and programs on the person's own computer can connect. To allow other websites, set `ENVX_APP_HOSTS=example.com,other.com` on the server.
 - Text that others write into notes can try to mislead an AI. Look at what Claude wants to change before you allow it.

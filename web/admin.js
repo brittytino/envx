@@ -1,24 +1,24 @@
 'use strict';
 /* The console: everything an organization's admins manage. */
 
-const CONSOLE = [
-  ['', [['', 'Overview']]],
-  ['People', [['people', 'People'], ['groups', 'Groups'], ['access', 'Who can open what'], ['temporary', 'Temporary access']]],
-  ['Security', [['rules', 'Rules'], ['tokens', 'Access tokens'], ['due', 'Values to replace'], ['breaches', 'Breaches'], ['reviews', 'Access reviews']]],
-  ['Records', [['activity', 'Activity']]],
-  ['Setup', [['integrations', 'Integrations'], ['trash', 'Trash'], ['settings', 'Settings']]],
+const CONSOLE = [ // the sidebar shows these for admins, below Overview and Activity
+  ['People', [['people', 'People', 'people'], ['groups', 'Groups', 'group'], ['access', 'Who can open what', 'access'], ['temporary', 'Temporary access', 'clock']]],
+  ['Security', [['rules', 'Rules', 'shield'], ['tokens', 'Access tokens', 'key'], ['due', 'Values to replace', 'due'], ['breaches', 'Breaches', 'breach'], ['reviews', 'Access reviews', 'review']]],
+  ['Setup', [['integrations', 'Integrations', 'plug'], ['trash', 'Trash', 'trash'], ['settings', 'Settings', 'gear']]],
 ];
-const PERSONAL = ['', 'tokens', 'due', 'breaches', 'activity', 'integrations', 'trash']; // a personal workspace has no team to manage
+const PERSONAL = ['tokens', 'due', 'breaches', 'integrations', 'trash']; // a personal workspace has no team to manage
 
-function sideNav(groups, base, active, label) {
-  return [h('nav', { class: 'side', 'aria-label': label }, groups.map(([g, items]) => h('div', null, g ? h('p', { class: 'muted small' }, g) : null, items.map(([k, t]) => h('a', { href: '#' + base + (k ? '/' + k : ''), class: k === active ? 'on' : '', 'aria-current': k === active ? 'page' : null }, t))))),
-    h('select', { class: 'side-pick', 'aria-label': label, onchange: (e) => go(base + (e.target.value ? '/' + e.target.value : '')) }, groups.map(([g, items]) => { const o = items.map(([k, t]) => h('option', { value: k, selected: k === active }, t)); return g ? h('optgroup', { label: g }, o) : o; }))];
+// On a phone, the neighbours of a page are one tap away.
+function chips(items, base, active) {
+  if (!items.some(([k]) => k === active)) return null;
+  const row = h('nav', { class: 'chips', 'aria-label': 'In this section' }, items.map(([k, t]) => h('a', { href: '#' + base + (k ? '/' + k : ''), class: k === active ? 'on' : '', 'aria-current': k === active ? 'page' : null }, t)));
+  requestAnimationFrame(() => { const on = row.querySelector('.on'); if (on) row.scrollLeft = on.offsetLeft - 60; });
+  return row;
 }
 function consolePage(org, active, title, sub, actions, ...body) {
-  const personal = orgOf(org).personal;
-  const groups = CONSOLE.map(([g, items]) => [g, items.filter(([k]) => !personal || PERSONAL.includes(k))]).filter(([, items]) => items.length);
-  mount(layout(org, h('p', { class: 'orgname' }, orgOf(org).name), orgHead(org, 'admin'), h('div', { class: 'console' }, ...sideNav(groups, `/o/${org}/admin`, active, 'Console'),
-    h('div', { class: 'pane' }, h('div', { class: 'row head' }, h('div', { class: 'grow' }, h('h1', null, title), sub ? h('p', { class: 'muted' }, sub) : null), actions || null), ...body))));
+  const personal = orgOf(org).personal, group = CONSOLE.map(([, items]) => items.filter(([k]) => !personal || PERSONAL.includes(k))).find((l) => l.some(([k]) => k === active)) || [];
+  const ic = active === '' ? 'chart' : active === 'activity' ? 'activity' : (group.find(([k]) => k === active) || [])[2];
+  mount(layout(org, chips(group, `/o/${org}/admin`, active), pageHead(ic, title, sub, actions), h('div', { class: 'pane' }, ...body)));
 }
 const adm = (org, p) => `/o/${org}/admin/${p}`;
 
@@ -35,24 +35,23 @@ async function pageOverview(org, _, query) {
   const d = await api('GET', `/orgs/${enc(org)}/insights?days=${days}`), t = d.totals, personal = orgOf(org).personal;
   const range = h('div', { class: 'seg', role: 'group', 'aria-label': 'Period' }, [7, 30, 90].map((n) => h('button', { type: 'button', 'aria-pressed': String(n === days), onclick: () => go(`/o/${org}/admin?days=${n}`) }, `${n} days`)));
   const trend = (now, before) => (!before ? (now ? 'none in the period before' : '') : now === before ? 'same as before' : `${now > before ? '+' : '−'}${num(Math.abs(Math.round(((now - before) / before) * 100)))}% against the ${days} days before`);
-  const fig = (n, label, sub, path) => h(path ? 'a' : 'div', { class: 'fig', href: path && '#' + path }, h('span', null, label), h('b', null, n), h('small', null, sub));
   const bad = d.checks.filter((c) => !c.ok).sort((a, b) => 'hml'.indexOf(a.level[0]) - 'hml'.indexOf(b.level[0])), good = d.checks.filter((c) => c.ok);
   const LEVEL = { high: ['Do this first', 'bad'], medium: ['Worth fixing', 'warned'], low: ['When you have time', ''] };
   const shown = (c) => c.items.map((i) => h('li', null, i)).concat(c.count > c.items.length ? [h('li', { class: 'muted' }, `and ${c.count - c.items.length} more`)] : []);
   const rows = buckets(d.daily), used = t.reads || t.changes, per = days > 31 ? 'per week' : 'per day';
   const max = Math.max(1, ...d.projects.map((p) => p.human + p.machine)), top = Math.max(1, ...d.people.map((p) => p.changes));
   consolePage(org, '', 'Overview', null, range,
-    h('div', { class: 'figs' }, fig(num(t.reads), 'Times variables were read', trend(t.reads, t.reads_before)), fig(num(t.changes), 'Changes', trend(t.changes, t.changes_before), adm(org, 'activity')),
-      personal ? null : fig(`${num(t.active_people)} of ${num(t.people)}`, 'People active', 'in this period', adm(org, 'people')), fig(num(t.variables), 'Variables', `in ${plural(t.projects, 'project')}`), personal ? fig(num(t.tokens), 'Access tokens', '', adm(org, 'tokens')) : null),
+    h('div', { class: 'figs' }, figure('eye', num(t.reads), 'Times variables were read', trend(t.reads, t.reads_before), null, 'ink'), figure('edit', num(t.changes), 'Changes', trend(t.changes, t.changes_before), adm(org, 'activity')),
+      personal ? null : figure('people', `${num(t.active_people)} of ${num(t.people)}`, 'People active', 'in this period', adm(org, 'people')), figure('code', num(t.variables), 'Variables', `in ${plural(t.projects, 'project')}`, '/o/' + org), personal ? figure('key', num(t.tokens), 'Access tokens', '', adm(org, 'tokens')) : null),
     section(bad.length ? 'What needs you' : 'Everything looks good', bad.length ? null : `${plural(good.length, 'check')} passed.`, null,
-      bad.map((c) => h('details', { class: 'finding' }, h('summary', null, h('span', { class: LEVEL[c.level][1] }, icon(c.level === 'low' ? 'log' : 'warn')), h('b', null, c.title), h('span', { class: 'muted small' }, LEVEL[c.level][0])),
+      h('div', { class: 'state' }, ring(good.length, d.checks.length), h('div', null, bad.map((c) => h('details', { class: 'finding' }, h('summary', null, h('span', { class: LEVEL[c.level][1] }, icon(c.level === 'low' ? 'log' : 'warn')), h('b', null, c.title), h('span', { class: 'muted small' }, LEVEL[c.level][0])),
         h('div', null, h('p', null, c.text), h('ul', null, shown(c)), CHECK_PAGE[c.id] ? linkBtn(adm(org, CHECK_PAGE[c.id]), 'Open', null, 'sm') : null))),
-      good.length && bad.length ? h('details', { class: 'finding ok' }, h('summary', null, h('span', { class: 'yes' }, icon('check')), h('b', null, `${plural(good.length, 'check')} passed`)), h('ul', null, good.map((c) => h('li', null, c.title)))) : null),
+      good.length && bad.length ? h('details', { class: 'finding ok' }, h('summary', null, h('span', { class: 'yes' }, icon('check')), h('b', null, `${plural(good.length, 'check')} passed`)), h('ul', null, good.map((c) => h('li', null, c.title)))) : null, bad.length ? null : h('ul', null, good.map((c) => h('li', null, c.title)))))),
     used ? [h('div', { class: 'charts' }, columnChart(`Reads ${per}`, 'Every time somebody or something opened or pulled variables.', rows, ['human', 'machine']), columnChart(`Changes ${per}`, 'Saves, imports and restores. Only people can change values.', rows, ['changes'])),
       section('Projects', 'Sorted by use in this period.', h('div', { class: 'legend small' }, ['human', 'machine'].map((k) => h('span', null, h('i', { class: 'key ' + SERIES[k][1] }), SERIES[k][0]))),
         table(['Project', 'Reads', 'Changes', 'Variables', 'Last read'], d.projects.map((p) => [linkTo(`/o/${org}/p/${p.slug}`, p.name), meter([['s1', p.human], ['s2', p.machine]], max, `${p.human} by people, ${p.machine} by CI and servers`), num(p.changes), num(p.variables), when(p.last_read)]))),
       personal || !d.people.length ? null : section('Who changed most', null, null, table(['Person', 'Changes'], d.people.map((p) => [linkTo(adm(org, 'activity') + '?reads=0&actor=' + enc(p.actor), p.actor), meter([['s1', p.changes]], top)])))]
-      : h('div', { class: 'blank' }, h('h2', null, 'No activity in this period'), h('p', null, 'As soon as somebody runs envx or a deploy pulls variables, you see it here.')));
+      : h('div', { class: 'blank dev' }, h('h2', null, 'No activity in this period'), h('p', null, 'As soon as somebody runs envx or a deploy pulls variables, you see it here.')));
 }
 
 // ---------- people ----------
@@ -62,11 +61,11 @@ async function pageMembers(org, _, query) {
   const idle = (m) => Date.now() / 1000 - m.last_active > 90 * 86400;
   const show = pick([['', 'Everyone'], ['no2fa', 'Without two-factor'], ['idle', 'Not active for 90 days'], ['guest', 'Guests'], ['admin', 'Admins and owners']], query.get('show') || '', { 'aria-label': 'Show', onchange: () => draw() });
   const keep = { no2fa: (m) => !m.two_factor && !m.sign_in.includes('sso'), idle, guest: (m) => m.role === 'guest', admin: (m) => rank(m.role) >= rank('admin') };
-  const list = h('div');
+  const list = h('div', { class: 'members' });
   const draw = () => {
     const f = find.value.trim().toLowerCase(), rows = d.members.filter((m) => (!f || (m.name + ' ' + m.email).toLowerCase().includes(f)) && (!keep[show.value] || keep[show.value](m)));
     list.replaceChildren(table(['Person', 'Role', 'Two-factor', 'Groups', 'Last active', ''], rows.map((m) => [
-      h('div', null, linkTo(adm(org, 'people/' + m.id), m.name || m.email), m.id === S.me.user.id ? [' ', pill('you', 'gray')] : null, m.disabled ? [' ', pill('disabled', 'gray')] : null, h('div', { class: 'muted small' }, m.email)),
+      person(linkTo(adm(org, 'people/' + m.id), m.name || m.email), m.email, m.id === S.me.user.id ? [' ', pill('you', 'gray')] : null, m.disabled ? [' ', pill('disabled', 'gray')] : null),
       roleSelect(org, d.role, m, again), m.two_factor ? h('span', { class: 'yes' }, icon('check'), ' on') : m.sign_in.includes('sso') ? 'by single sign-on' : h('span', { class: 'warned' }, icon('warn'), 'off'), m.groups.join(', ') || '—', when(m.last_active), linkBtn(adm(org, 'people/' + m.id), 'Open', null, 'sm')]), 'Nobody matches.'));
   };
   draw();
@@ -145,12 +144,12 @@ async function pageGroups(org) {
   };
   consolePage(org, 'groups', 'Groups', 'Give a whole team access to a project at once. Add a group to a project in its settings.', h('button', { type: 'button', class: 'primary', onclick: () => edit(null) }, icon('plus'), 'New group'),
     groups.length ? table(['Group', 'Members', 'Projects', ''], groups.map((g) => [h('div', null, h('b', null, g.name), g.external ? h('div', { class: 'muted small' }, 'filled from ' + g.external) : null), g.members.map((m) => m.name || m.email).join(', ') || '—', g.projects.map((p, i) => [i ? ', ' : '', linkTo(`/o/${org}/p/${p.project}/settings`, p.name), ` (${p.role})`]), h('button', { type: 'button', class: 'sm', onclick: () => edit(g) }, 'Edit')]))
-      : h('div', { class: 'blank' }, h('h2', null, 'No groups yet'), h('p', null, 'Useful from about ten people: “Backend”, “Contractors”, “On call”.')));
+      : h('div', { class: 'blank stage' }, h('h2', null, 'No groups yet'), h('p', null, 'Useful from about ten people: “Backend”, “Contractors”, “On call”.')));
 }
 
 // ---------- who can open what ----------
 async function pageAccess(org) {
-  const d = await api('GET', `/orgs/${enc(org)}/access`), list = h('div');
+  const d = await api('GET', `/orgs/${enc(org)}/access`), list = h('div', { class: 'found-list' });
   const find = h('input', { type: 'search', id: 'find', placeholder: 'Find a person or project', 'aria-label': 'Find a person or project', oninput: () => draw() });
   const draw = () => {
     const f = find.value.trim().toLowerCase();
@@ -168,7 +167,7 @@ async function pageTemporary(org) {
   const { grants } = await api('GET', `/orgs/${enc(org)}/grants`), again = stay(() => pageTemporary(org)), open = grants.filter((g) => ['pending', 'active'].includes(g.status)), old = grants.filter((g) => !open.includes(g));
   const rows = (l) => l.map((g) => [h('div', null, h('b', null, g.user), h('div', { class: 'said small' }, g.reason)), `${g.project} · ${g.env}`, g.level === 'write' ? 'read and change' : 'read', g.status === 'active' ? h('div', null, g.emergency ? h('span', { class: 'warned' }, icon('warn'), 'emergency, ') : null, 'ends ' + until(g.expires_at)) : g.status === 'pending' ? `asks for ${plural(g.hours, 'hour')}` : h('div', null, g.status === 'denied' ? 'declined' : g.status === 'revoked' ? 'ended early' : g.status, g.emergency ? ', emergency' : '', h('div', { class: 'muted small' }, g.decided_by ? g.decided_by + ' · ' : '', when(g.decided_at || g.created_at))), h('div', { class: 'row tight' }, grantButtons(org, g, again))]);
   consolePage(org, 'temporary', 'Temporary access', 'People can ask for a locked environment for a few hours. It ends by itself.', null,
-    open.length ? table(['Who and why', 'Where', 'Can', 'State', ''], rows(open)) : h('div', { class: 'blank' }, h('h2', null, 'Nobody has temporary access'), h('p', null, 'Developers find “Ask for access” on every environment that is locked for them.')),
+    open.length ? table(['Who and why', 'Where', 'Can', 'State', ''], rows(open)) : h('div', { class: 'blank main' }, h('h2', null, 'Nobody has temporary access'), h('p', null, 'Developers find “Ask for access” on every environment that is locked for them.')),
     old.length ? section('Earlier', null, null, table(['Who and why', 'Where', 'Could', 'State', ''], rows(old))) : null);
 }
 

@@ -43,7 +43,7 @@ async function route() {
       if (seg[2] === 'p' && seg[3]) return await pageProject(org, seg[3], seg[4] || '', query);
       return await pageOrg(org);
     }
-    mount(layout(null, h('div', { class: 'blank' }, h('h1', null, 'Not found'), h('p', null, 'This page doesn’t exist.'), h('a', { class: 'btn', href: '#/' }, 'Go home'))));
+    mount(layout(null, h('div', { class: 'blank main' }, h('h1', null, 'Not found'), h('p', null, 'This page doesn’t exist.'), h('a', { class: 'btn', href: '#/' }, 'Go home'))));
   } catch (e) {
     if (e.message !== 'Please sign in') mount(S.me ? layout(org, blocked(e, org)) : h('div', { class: 'narrow err' }, e.message));
   }

@@ -83,7 +83,7 @@ For Okta, Entra ID or Google Workspace, use **Server → Single sign-on**. [Deta
 ## 6. Organization, people and roles
 
 1. **Create the organization** (top left, or in *Getting started*).
-2. **Console → People → Invite.** Paste the addresses and choose a role. Everybody gets a mail that says who invited them, to what, and with which role.
+2. **People → Invite.** Paste the addresses and choose a role. Everybody gets a mail that says who invited them, to what, and with which role.
 
 | Role | For | Can |
 |---|---|---|
@@ -95,7 +95,7 @@ For Okta, Entra ID or Google Workspace, use **Server → Single sign-on**. [Deta
 
 3. **Create a project** for each git repo, with a service per folder if it is a monorepo. Each starts with dev, stage and main. Paste your `.env` files, or let step 7 find them.
 
-You can change a role at any time under *Console → People*. Rules for everybody, such as two-factor, are under *Console → Rules*. The full guide: [ADMIN.md](ADMIN.md).
+You can change a role at any time under *People*. Rules for everybody, such as two-factor, are under *Rules*. The full guide: [ADMIN.md](ADMIN.md).
 
 ## 7. What everybody else does
 
@@ -122,8 +122,8 @@ Commit the small `.envx.json` it writes. There are no secrets in it, and it save
 - **Vercel, Netlify, Render, Railway, Fly.io, Heroku, Cloudflare, AWS, Google Cloud:** envx sends them your variables, and again after every change. [HOSTING.md](HOSTING.md)
 - **GitHub Actions:** as secrets, or without any stored token. [GITHUB.md](GITHUB.md)
 - **Claude:** ask it what is missing in main. [CLAUDE-CONNECTOR.md](CLAUDE-CONNECTOR.md)
-- **Your own servers:** `envx run -e main -- ./start.sh` with a read-only token from *Console → Access tokens*.
-- **Slack or Discord:** alerts under *Console → Integrations*.
+- **Your own servers:** `envx run -e main -- ./start.sh` with a read-only token from *Access tokens*.
+- **Slack or Discord:** alerts under *Integrations*.
 
 ## Keep it running
 
