@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -956,6 +957,17 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	static := http.FileServerFS(ui)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
+		// Somebody who mistypes an address gets a page with a way back. Programs get the plain answer.
+		if name := strings.Trim(path.Clean(r.URL.Path), "/"); name != "" && strings.Contains(r.Header.Get("Accept"), "text/html") {
+			if _, err := fs.Stat(ui, name); err != nil {
+				if page, err := fs.ReadFile(ui, "lost.html"); err == nil {
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+					w.WriteHeader(http.StatusNotFound)
+					w.Write(page)
+					return
+				}
+			}
+		}
 		static.ServeHTTP(w, r)
 	})
 	return a.observe(secureHeaders(sameSite(mux)))

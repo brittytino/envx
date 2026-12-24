@@ -5,7 +5,7 @@
 const COVERS = ['dev', 'main', 'art', 'stage'];
 async function pageOrg(org) {
   const me = orgOf(org), team = !me.personal, admin = isOrgAdmin(org);
-  if (!me.slug) return mount(layout(null, h('div', { class: 'blank' }, h('h1', null, 'Not found'), h('p', null, 'You are not in this organization, or it was deleted.'))));
+  if (!me.slug) return mount(layout(null, scene('missing', 'No such organization', 'You are not in this organization, or it was deleted.', goHome(), { big: true, tone: 'red' })));
   const [{ projects }, info, guide, inbox] = await Promise.all([api('GET', `/orgs/${enc(org)}/projects`), api('GET', `/orgs/${enc(org)}`), S.me.server_admin ? api('GET', '/admin/guide').catch(() => null) : null, team ? api('GET', `/orgs/${enc(org)}/inbox`).catch(() => null) : null]);
   if (inbox) S.inbox = { org, n: inbox.todo, at: Date.now() };
   const can = info.can_create_projects, hour = new Date().getHours(), first = (S.me.user.name || '').trim().split(/\s+/)[0];
@@ -30,7 +30,7 @@ async function pageOrg(org) {
   const draw = () => {
     const f = (find?.value || '').trim().toLowerCase(), shown = projects.filter((p) => !f || (p.name + ' ' + p.repo_url).toLowerCase().includes(f));
     list.replaceChildren(...shown.map(tile), ...(can && !f ? [h('button', { type: 'button', class: 'project new', onclick: () => newProjectModal(org) }, h('span', { class: 'dot' }, icon('plus')), 'New project')] : []));
-    if (!shown.length && f) list.replaceChildren(h('p', { class: 'muted none' }, `Nothing matches “${f}”.`));
+    if (!shown.length && f) list.replaceChildren(scene('lens', `Nothing matches “${f}”`, 'Try fewer letters, or a part of the repository’s name.'));
   };
   draw();
   mount(layout(org, h('div', { class: 'home' },
@@ -41,9 +41,9 @@ async function pageOrg(org) {
         team ? quick('inbox', 'Inbox', `/o/${org}/inbox`, 'inbox-link') : null, quick('terminal', 'Terminal', '/cli'), admin ? quick('plug', 'Connect', `/o/${org}/admin/integrations`) : null, team && admin ? null : quick('search', 'Search', openSearch))),
     h('div', { class: 'callout' }, h('p', null, next[0]), next[1], h('img', { src: 'art.webp', alt: '' }))),
   projects.length ? [h('div', { class: 'title-row' }, h('h2', null, 'Projects'), find), list]
-    : can ? h('div', { class: 'blank dev' }, h('h2', null, 'Add your first project'), h('p', null, 'A project is usually one git repo. Create it here, or let your terminal find the .env files you already have.'), btn('New project', () => newProjectModal(org), 'primary', 'plus'),
-        h('details', null, h('summary', null, 'From the terminal'), h('pre', null, 'envx login\ncd your-repo\nenvx init --create --scan')))
-      : h('div', { class: 'blank' }, h('h2', null, 'Nothing here for you yet'), h('p', null, 'An admin has to add you to a project first.')), week));
+    : can ? scene('crate', 'Add your first project', [h('p', null, 'A project is usually one git repo. Create it here, or let your terminal find the .env files you already have.'),
+        h('details', null, h('summary', null, 'From the terminal'), h('pre', null, 'envx login\ncd your-repo\nenvx init --create --scan'))], btn('New project', () => newProjectModal(org), 'primary', 'plus'))
+      : scene('pass', 'Nothing here for you yet', 'An admin has to add you to a project first. Ask the person who invited you.'), week));
 
   if (!health) return;
   let d; try { d = await api('GET', `/orgs/${enc(org)}/insights?days=7`); } catch { return void health.remove(); }
@@ -83,7 +83,7 @@ async function pageInbox(org) {
     : h('div', { class: 'item' }, h('div', { class: 'who' }, avatar(g.user, 'soft'), h('div', null, h('b', null, `${g.project} · ${g.env}`), h('div', null, `${g.mine ? 'You ask' : g.user + ' asks'} to ${g.level === 'write' ? 'read and change' : 'read'} it for ${plural(g.hours, 'hour')}`), h('p', { class: 'said' }, g.reason), h('div', { class: 'muted small' }, when(g.created_at)))),
       h('div', { class: 'row' }, grantButtons(org, g, again)));
   mount(layout(org, pageHead('inbox', 'Inbox', forYou.length ? `${plural(forYou.length, 'request')} waiting for your answer` : 'Requests from your team land here.'),
-    forYou.length ? h('div', { class: 'items' }, forYou.map(line)) : h('div', { class: 'blank stage' }, h('h2', null, 'Nothing waits for you'), h('p', null, 'Changes that need a second person, and requests for access, show up here.')),
+    forYou.length ? h('div', { class: 'items' }, forYou.map(line)) : scene('tray', 'Nothing waits for you', 'Changes that need a second person, and requests for access, show up here.'),
     mine.length ? section('Waiting for somebody else', null, null, h('div', { class: 'items' }, mine.map(line))) : null));
 }
 function grantButtons(org, g, done) {

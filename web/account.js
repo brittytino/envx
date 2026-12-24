@@ -6,7 +6,7 @@ function authCard(title, sub, fields, submitLabel, onSubmit, footer, extra) {
   const form = h('form', { onsubmit: async (e) => {
     e.preventDefault(); err.textContent = '';
     const b = form.querySelector('button[type=submit]'); b.disabled = true;
-    try { await onSubmit(); } catch (x) { err.textContent = x.message; } finally { b.disabled = false; }
+    try { await onSubmit(); } catch (x) { err.replaceChildren(icon(x.net ? 'plug' : 'warn'), h('span', null, x.message)); } finally { b.disabled = false; }
   } }, fields, err, h('button', { class: 'primary full', type: 'submit' }, submitLabel));
   return h('div', { class: 'first' }, h('div', { class: 'art', 'aria-hidden': 'true' }, h('img', { src: 'art.webp', alt: '' }), h('p', null, 'One .env for everyone')), h('main', { class: 'desk' }, themeButton(), h('span', { class: 'mark' }, 'env/x'),
     h('h1', null, title), h('p', { class: 'muted' }, sub), extra || null, form, h('p', { class: 'small muted' }, footer)));
@@ -26,7 +26,7 @@ async function pageLogin(query) {
   const email = h('input', { type: 'email', autocomplete: 'username', required: true }), pass = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   const otp = h('input', { class: 'mono', autocomplete: 'one-time-code', placeholder: '123456 or a recovery code' });
   const otpBox = h('div', { hidden: true }, field('Two-factor code', otp));
-  const flash = query.get('error') ? h('div', { class: 'err', role: 'alert' }, sentence(query.get('error'))) : null;
+  const flash = query.get('error') ? h('div', { class: 'err', role: 'alert' }, icon('warn'), h('span', null, sentence(query.get('error')))) : null;
   mount(authCard('Sign in', 'Welcome back.', h('div', null, field('E-mail', email), field('Password', pass), otpBox), 'Sign in', async () => {
     try { await api('POST', '/auth/login', { email: email.value, password: pass.value, otp: otp.value }); } catch (e) { if (e.otp) { otpBox.hidden = false; otp.focus(); } throw e; }
     await signedIn();
@@ -42,7 +42,7 @@ function pageForgot() {
   const email = h('input', { type: 'email', autocomplete: 'username', required: true });
   mount(authCard('Reset password', 'We will e-mail you a link.', field('E-mail', email), 'Send link', async () => {
     await api('POST', '/auth/forgot', { email: email.value });
-    mount(h('div', { class: 'narrow' }, h('h1', null, 'Check your inbox'), h('p', null, 'If that address has an account, a reset link is on its way. It works for one hour.'), linkBtn('/login', 'Back to sign in')));
+    mount(outside(scene('sent', 'Check your inbox', 'If that address has an account, a reset link is on its way. It works for one hour. Look in the spam folder too.', linkBtn('/login', 'Back to sign in'), { big: true })));
   }, linkTo('/login', 'Back to sign in')));
 }
 function pageReset(token) {
@@ -54,14 +54,14 @@ function pageReset(token) {
 
 async function pageSignup(inviteToken, query) {
   let invite = null;
-  if (inviteToken) { try { invite = await api('GET', '/invites/' + enc(inviteToken)); } catch (e) { return mount(h('div', { class: 'narrow' }, h('h1', null, 'This invite doesn’t work'), h('p', null, e.message + '. Ask for a new one.'))); } }
+  if (inviteToken) { try { invite = await api('GET', '/invites/' + enc(inviteToken)); } catch (e) { return e.net || e.status > 499 ? Promise.reject(e) : mount(outside(scene('torn', 'This invite doesn’t work', `${e.message}. Ask the person who invited you for a new one.`, linkBtn('/login', 'Go to sign in'), { big: true, tone: 'red' }))); } }
   if (invite && S.me) { // already signed in: just accept
-    if (S.me.user.email.toLowerCase() !== invite.email.toLowerCase()) return mount(layout(null, h('div', { class: 'blank' }, h('h1', null, 'This invite is for somebody else'), h('p', null, `It was sent to ${invite.email}, and you are signed in as ${S.me.user.email}.`), btn('Sign in as ' + invite.email, () => signOut('/join/' + inviteToken), 'primary'))));
-    try { const r = await api('POST', '/invites/' + enc(inviteToken) + '/accept'); await loadMe(); toast('You joined ' + invite.org); return go('/o/' + r.org); } catch (e) { return mount(layout(null, blocked(e))); }
+    if (S.me.user.email.toLowerCase() !== invite.email.toLowerCase()) return mount(layout(null, scene('person', 'This invite is for somebody else', `It was sent to ${invite.email}, and you are signed in as ${S.me.user.email}.`, [btn('Sign in as ' + invite.email, () => signOut('/join/' + inviteToken), 'primary'), goHome()], { big: true })));
+    try { const r = await api('POST', '/invites/' + enc(inviteToken) + '/accept'); await loadMe(); toast('You joined ' + invite.org); return go('/o/' + r.org); } catch (e) { return mount(layout(null, problem(e))); }
   }
   if (invite && invite.has_account) {
     sessionStorage.setItem('envx.next', '/join/' + inviteToken);
-    return mount(h('div', { class: 'narrow' }, h('h1', null, 'Join ' + invite.org), h('p', null, 'You already have an account for ', h('b', null, invite.email), '. Sign in to accept.'), linkBtn('/login', 'Sign in', null, 'primary')));
+    return mount(outside(scene('invite', 'Join ' + invite.org, h('p', null, 'You already have an account for ', h('b', null, invite.email), '. Sign in to accept.'), linkBtn('/login', 'Sign in', null, 'primary'), { big: true })));
   }
   const first = S.cfg.first_run;
   if (!invite && !first && S.cfg.signup !== 'open') return go('/login');
@@ -78,24 +78,25 @@ async function pageSignup(inviteToken, query) {
 // ?login= comes from the link that the terminal opened on this computer: one click. Otherwise people type the code.
 async function pageCliApprove(query) {
   const code = (query.get('code') || '').toUpperCase(), login = query.get('login') || '';
-  const show = (...x) => mount(layout(null, h('div', { class: 'blank' }, ...x)));
-  const done = () => show(h('h1', null, 'You’re signed in'), h('p', null, 'Your terminal is ready. You can close this page.'), h('a', { class: 'btn', href: '#/' }, 'Open envx'));
+  const show = (art, title, body, actions, tone) => mount(layout(null, scene(art, title, body, actions, { big: true, tone })));
+  const done = () => show('done', 'You’re signed in', 'Your terminal is ready. You can close this page.', linkBtn('/', 'Open envx', 'home'));
   if (query.get('done')) return done();
   if (!code && !login) {
     const c = h('input', { class: 'mono code', placeholder: 'ABCD-1234', autocomplete: 'off', autocapitalize: 'characters', maxlength: 9 });
-    return show(h('h1', null, 'Sign in a terminal'), h('p', null, 'Type the code that your terminal shows.'), h('form', { onsubmit: (e) => { e.preventDefault(); go('/cli?code=' + enc(c.value.trim())); } }, field('Code', c), h('button', { type: 'submit', class: 'primary' }, 'Continue')));
+    return show('terminal', 'Sign in a terminal', [h('p', null, 'Type the code that your terminal shows.'), h('form', { onsubmit: (e) => { e.preventDefault(); go('/cli?code=' + enc(c.value.trim())); } }, field('Code', c), h('button', { type: 'submit', class: 'primary' }, 'Continue'))]);
   }
   let d; try { d = await api('GET', '/auth/cli/info?' + (login ? 'login=' + enc(login) : 'code=' + enc(code))); } catch (e) {
-    return login ? show(h('h1', null, 'This link has run out'), h('p', null, 'It works once, for ten minutes. Run envx login again.'), h('a', { class: 'btn', href: '#/' }, 'Open envx'))
-      : show(h('h1', null, 'That code doesn’t work'), h('p', null, e.message + '. Codes work for a few minutes.'), linkBtn('/cli', 'Type another code'));
+    if (e.net || e.status > 499) throw e;
+    return login ? show('wait', 'This link has run out', [h('p', null, 'It works once, for ten minutes. Run this again in your terminal:'), command('envx login')], linkBtn('/', 'Open envx', 'home'), 'red')
+      : show('wait', 'That code doesn’t work', e.message + '. Codes work for a few minutes.', linkBtn('/cli', 'Type another code', null, 'primary'), 'red');
   }
   const approve = async () => {
-    let r; try { r = await api('POST', '/auth/cli/approve', login ? { login } : { user_code: code }); } catch (e) { if (e.why !== 'session_old') throw e; return show(h('h1', null, 'Please sign in once more'), h('p', null, 'A terminal stays signed in for a long time, so envx wants to be sure it is you. You come back here right after.'), btn('Sign in again', () => signOut(location.hash), 'primary')); }
+    let r; try { r = await api('POST', '/auth/cli/approve', login ? { login } : { user_code: code }); } catch (e) { if (e.why !== 'session_old') throw e; return show('door', 'Please sign in once more', 'A terminal stays signed in for a long time, so envx wants to be sure it is you. You come back here right after.', btn('Sign in again', () => signOut(location.hash), 'primary')); }
     if (r.next) location.href = r.next; else done(); // the terminal answers on this computer and sends the browser back here
   };
-  show(h('h1', null, 'Sign in this terminal?'), h('p', null, 'It gets the same access as you, ', h('b', null, S.me.user.email), login ? '. Only go on if you just ran envx login yourself.' : '. Only go on if you started this yourself and your terminal shows the same code.'), login ? null : h('pre', { class: 'code' }, code),
-    h('dl', { class: 'facts' }, h('div', null, h('dt', null, 'Computer'), h('dd', null, d.device)), h('div', null, h('dt', null, 'Address'), h('dd', null, d.ip, d.ip === d.your_ip ? h('span', { class: 'muted small block' }, 'the same as yours') : h('span', { class: 'warned small' }, icon('warn'), `not yours (${d.your_ip})`))), h('div', null, h('dt', null, 'Started'), h('dd', null, when(d.started)))),
-    h('div', { class: 'row' }, btn('Yes, sign it in', approve, 'primary'), h('a', { class: 'btn', href: '#/' }, 'No, cancel')));
+  show('terminal', 'Sign in this terminal?', [h('p', null, 'It gets the same access as you, ', h('b', null, S.me.user.email), login ? '. Only go on if you just ran envx login yourself.' : '. Only go on if you started this yourself and your terminal shows the same code.'), login ? null : h('pre', { class: 'code' }, code),
+    h('dl', { class: 'facts' }, h('div', null, h('dt', null, 'Computer'), h('dd', null, d.device)), h('div', null, h('dt', null, 'Address'), h('dd', null, d.ip, d.ip === d.your_ip ? h('span', { class: 'muted small block' }, 'the same as yours') : h('span', { class: 'warned small' }, icon('warn'), `not yours (${d.your_ip})`))), h('div', null, h('dt', null, 'Started'), h('dd', null, when(d.started))))],
+    [btn('Yes, sign it in', approve, 'primary'), h('a', { class: 'btn', href: '#/' }, 'No, cancel')]);
 }
 
 // ---------- your account ----------

@@ -30,7 +30,7 @@ async function pageProject(org, proj, tab, query) {
   if (tab === 'compare') return pageCompare(org, proj, meta, query);
   if (tab === 'history') return pageHistory(org, proj, meta, query);
   const envs = meta.envs;
-  if (!envs.length) return mount(layout(org, ...projectHead(org, proj, meta, ''), h('div', { class: 'blank' }, h('h2', null, 'No environments'), h('p', null, 'Add one in Settings to start.'))));
+  if (!envs.length) return mount(layout(org, ...projectHead(org, proj, meta, ''), scene('easel', 'No environments', 'Dev, stage and main are a good start. Add them in the settings.', rank(meta.role) >= rank('admin') ? linkBtn(`/o/${org}/p/${proj}/settings`, 'Open settings', 'gear', 'primary') : null)));
   const svc = query.get('svc') || '';
   const curEnv = envs.find((e) => e.slug === query.get('env')) || envs.find((e) => e.can_read) || envs[0];
   const at = (e, s, more) => `/o/${org}/p/${proj}?env=${enc(e)}&svc=${enc(s)}` + (more || '');
@@ -53,29 +53,30 @@ async function pageProject(org, proj, tab, query) {
       const [r, mine] = await Promise.all([api('GET', `${base}?env=${enc(curEnv.slug)}&service=${enc(svc)}&resolved=1`),
         api('GET', `${base}/personal?env=${enc(curEnv.slug)}&service=${enc(svc)}`).catch(() => own)]);
       items = r.secrets; canWrite = r.can_write; own = mine; draw();
-    } catch (e) { list.replaceChildren(h('p', { class: 'err' }, e.message)); }
+    } catch (e) { if (e.message !== 'Please sign in') list.replaceChildren(problem(e, org)); }
   }
 
   function locked() {
     const ask = S.me && !meta.org.personal;
-    return h('div', { class: 'blank ' + picture(curEnv.slug, envs.indexOf(curEnv)).slice(0, -5) }, h('h2', null, curEnv.name + ' is locked'), h('p', null, `Only ${curEnv.read_role}s can see these values.`, curEnv.can_propose ? ' You can still propose a change. An admin sees it and decides.' : ask ? ' If you need them for a while, ask.' : ''),
-      h('div', { class: 'row' }, curEnv.can_propose ? h('button', { type: 'button', class: 'primary', onclick: () => editModal(null) }, 'Propose a change') : null,
-        ask ? h('button', { type: 'button', onclick: () => askModal(org, proj, meta, curEnv) }, icon('key'), 'Ask for access') : null));
+    return scene('locked', curEnv.name + ' is locked', h('p', null, `Only ${curEnv.read_role}s can see these values.`, curEnv.can_propose ? ' You can still propose a change. An admin sees it and decides.' : ask ? ' If you need them for a while, ask.' : ''),
+      [curEnv.can_propose ? h('button', { type: 'button', class: 'primary', onclick: () => editModal(null) }, 'Propose a change') : null,
+        ask ? h('button', { type: 'button', onclick: () => askModal(org, proj, meta, curEnv) }, icon('key'), 'Ask for access') : null], { photo: photoOf(curEnv) });
   }
+  const photoOf = (e) => picture(e.slug, envs.indexOf(e)).slice(0, -5);
 
   function draw() {
     const f = search.value.trim().toLowerCase();
     const shown = items.filter((i) => !f || i.key.toLowerCase().includes(f) || (i.note || '').toLowerCase().includes(f));
     if (!items.length) return list.replaceChildren(blank());
-    list.replaceChildren(shown.length ? h('div', { class: 'vars' }, shown.map(row)) : h('div', { class: 'blank' }, h('p', null, `Nothing matches “${search.value.trim()}”.`)));
+    list.replaceChildren(shown.length ? h('div', { class: 'vars' }, shown.map(row)) : scene('lens', `Nothing matches “${search.value.trim()}”`, 'The search looks at names and notes, in this environment only.', btn('Show all', () => { search.value = ''; draw(); })));
   }
 
   // An empty environment explains the next step instead of just being empty.
   function blank() {
     const before = envs[envs.indexOf(curEnv) - 1];
-    if (before) return h('div', { class: 'blank ' + picture(curEnv.slug, envs.indexOf(curEnv)).slice(0, -5) }, h('h2', null, curEnv.name + ' is empty'),
-      h('p', null, before.can_read && canSend(curEnv) ? `Bring the variables over from ${before.name}, and give the ones that differ their own value.` : 'Nothing here yet.'),
-      before.can_read && canSend(curEnv) ? h('button', { type: 'button', class: 'primary', onclick: () => nav(before.slug, svc) }, 'Start from ' + before.name) : null);
+    if (before) return scene(null, curEnv.name + ' is empty',
+      before.can_read && canSend(curEnv) ? `Bring the variables over from ${before.name}, and give the ones that differ their own value.` : 'Nothing here yet.',
+      before.can_read && canSend(curEnv) ? h('button', { type: 'button', class: 'primary', onclick: () => nav(before.slug, svc) }, 'Start from ' + before.name) : null, { photo: photoOf(curEnv) });
     const step = (n, t, ...x) => h('li', null, h('span', { class: 'n' }, n), h('div', null, h('h3', null, t), ...x));
     return h('ol', { class: 'steps' },
       step('1', 'Bring your .env', h('p', { class: 'muted' }, canWrite ? 'Drop the file here, or paste it. Nothing is stored in git.' : 'A teammate with write access adds the first variables.'),
@@ -200,7 +201,7 @@ async function pageProject(org, proj, tab, query) {
         h('div', null, rows.length && (to.approval || !to.can_write) ? [h('p', { class: 'live-note small' }, `A teammate has to approve changes to ${to.name}.`), field('Why (the reviewer sees this)', why)] : null,
           svc ? h('p', { class: 'muted small' }, 'This moves only what belongs to ' + svc + '. ', linkTo(at(curEnv.slug, ''), 'Shared variables'), ' are promoted on their own.') : null));
       count();
-    } catch (e) { box.replaceChildren(h('p', { class: 'err' }, e.message)); }
+    } catch (e) { box.replaceChildren(none('warn', e.message)); }
   }
 
   function delVar(it) {
@@ -227,7 +228,7 @@ async function pageProject(org, proj, tab, query) {
         rank(meta.role) >= rank('admin') && r.versions.length > 1 ? h('p', { class: 'small muted', style: 'margin-top:1rem' }, 'Old values stay readable here. ', h('button', { type: 'button', class: 'linkish danger', onclick: () => confirmBox(`Forget the old values of ${it.key}?`, 'Only the current value stays. The old ones can’t be restored after that.', 'Forget them', async () => {
           const x = await api('POST', base + '/forget', { env: curEnv.slug, service: scopeOf(it), key: it.key }); toast(`${plural(x.removed, 'old version')} deleted`); close();
         }) }, 'Delete all old versions')) : '');
-    } catch (e) { box.replaceChildren(h('p', { class: 'err' }, e.message)); }
+    } catch (e) { box.replaceChildren(none('warn', e.message)); }
   }
 
   function importModal(text) {
@@ -329,7 +330,7 @@ async function pageCompare(org, proj, meta, query) {
   const grid = d.keys.length ? h('div', { class: 'scroll' }, h('table', { class: 'matrix' },
     h('thead', null, h('tr', null, h('th', null, 'Variable'), d.envs.map((e) => h('th', null, by[e] ? by[e].name : e)))),
     h('tbody', null, (only ? missing : d.keys).map((k) => h('tr', null, h('td', null, name(k)), d.envs.map((e) => cell(k, e)))))))
-    : h('div', { class: 'blank stage' }, h('h2', null, 'Nothing to compare yet'), h('p', null, 'Add variables to one environment and gaps in the others show up here.'));
+    : scene('scale', 'Nothing to compare yet', 'Add variables to one environment and gaps in the others show up here.', linkBtn(`/o/${org}/p/${proj}`, 'Add variables', 'plus', 'primary'));
   mount(layout(org, ...projectHead(org, proj, meta, 'compare'),
     h('div', { class: 'row bar' }, h('p', { class: 'grow muted' }, !d.keys.length ? '' : missing.length ? `${plural(missing.length, 'variable')} missing somewhere. Values can differ, names shouldn’t.` : 'Every environment has the same names.', gaps ? h('b', { class: 'warned' }, ` ${plural(gaps, 'required value')} missing.`) : null),
       missing.length ? h('label', { class: 'check', style: 'margin:0' }, h('input', { type: 'checkbox', checked: only, onchange: (e) => go(url(e.target.checked)) }), 'Only missing') : null, serviceSelect(meta, svc, (s) => go(url(only, s)), 'Shared only')),
@@ -362,7 +363,7 @@ async function pageChanges(org, proj, meta) {
       h('div', { class: 'who' }, avatar(c.created_by, 'soft'), h('div', null, h('b', null, c.env, ' · ', c.service || 'shared'), h('div', { class: 'small mono wrapany' }, c.summary), c.note ? h('p', { class: 'said' }, c.note) : null, h('div', { class: 'muted small' }, c.created_by + ' · ', when(c.created_at),
         c.status === 'pending' ? null : [` · ${c.status === 'rejected' ? 'declined' : c.status} by ${c.reviewed_by}`, c.review_note ? `: ${c.review_note}` : '']))),
       h('div', { class: 'row' }, c.status === 'pending' ? btn(c.can_review ? 'Review' : 'View', () => reviewChange(org, proj, c, () => pageChanges(org, proj, meta)), c.can_review ? 'primary' : '') : pill(c.status === 'rejected' ? 'declined' : c.status, 'gray')))))
-      : h('div', { class: 'blank main' }, h('h2', null, 'Nothing is waiting'), h('p', null, 'When approval is on for an environment, changes wait here until a second person says yes. Main is a good place to start.'), rank(meta.role) >= rank('admin') ? linkBtn(`/o/${org}/p/${proj}/settings`, 'Open settings') : null)));
+      : scene('clip', 'Nothing is waiting', 'When approval is on for an environment, changes wait here until a second person says yes. Main is a good place to start.', rank(meta.role) >= rank('admin') ? linkBtn(`/o/${org}/p/${proj}/settings`, 'Open settings') : null)));
 }
 
 // ---------- history: go back to any moment ----------
@@ -372,9 +373,10 @@ async function pageHistory(org, proj, meta, query) {
   const nav = (e, s) => go(`/o/${org}/p/${proj}/history?env=${enc(e)}&svc=${enc(s)}`), again = stay(() => pageHistory(org, proj, meta, query));
   const box = h('div');
   mount(layout(org, ...projectHead(org, proj, meta, 'history'), h('div', { class: 'flow' }, envSteps(meta.envs, env, (e) => nav(e, svc))), h('div', { class: 'row bar' }, serviceSelect(meta, svc, (s) => nav(env.slug, s))), box));
-  if (!env.can_read) return void box.replaceChildren(h('div', { class: 'blank' }, h('h2', null, env.name + ' is locked'), h('p', null, `Only ${env.read_role}s can see its history.`)));
+  if (!env.can_read) return void box.replaceChildren(scene('locked', env.name + ' is locked', `Only ${env.read_role}s can see its history.`, null, { photo: picture(env.slug, meta.envs.indexOf(env)).slice(0, -5) }));
   const q = `env=${enc(env.slug)}&service=${enc(svc)}`;
   const [{ moments }, { deleted }] = await Promise.all([api('GET', `${base}/timeline?${q}`), api('GET', `${base}/deleted?${q}`)]);
+  if (!moments.length && !deleted.length) return void box.replaceChildren(scene('history', 'No history yet', 'Every time something is saved in ' + env.name + ', it shows up here. You can go back to any of these moments.', linkBtn(`/o/${org}/p/${proj}?env=${enc(env.slug)}&svc=${enc(svc)}`, 'Add variables', 'plus', 'primary')));
   const ACTION = { add: 'comes back', change: 'gets its old value', remove: 'is removed' };
   const goBack = (m) => async () => {
     const d = await api('POST', base + '/restore', { env: env.slug, service: svc, at: m.at, dry_run: true });
@@ -385,7 +387,7 @@ async function pageHistory(org, proj, meta, query) {
   };
   box.replaceChildren(
     section('Moments', 'Every time something was saved here. Pick one to put all values back to how they were right after it.', null,
-      table(['When', 'Who', 'Changed', ''], moments.map((m, i) => [h('div', null, exact(m.at), h('div', { class: 'muted small' }, when(m.at))), m.by, plural(m.changes, 'variable'), i && canSend(env) ? btn('Go back to this', goBack(m), 'sm') : i ? '' : h('span', { class: 'muted small' }, 'now')]), 'Nothing was saved here yet.')),
+      table(['When', 'Who', 'Changed', ''], moments.map((m, i) => [h('div', null, exact(m.at), h('div', { class: 'muted small' }, when(m.at))), m.by, plural(m.changes, 'variable'), i && canSend(env) ? btn('Go back to this', goBack(m), 'sm') : i ? '' : h('span', { class: 'muted small' }, 'now')]), ['history', 'Nothing was saved here yet.'])),
     deleted.length ? section('Deleted variables', 'They can come back with the value they had.', null, table(['Name', 'Deleted', ''], deleted.map((x) => [h('b', { class: 'mono' }, x.key), [x.deleted_by + ' · ', when(x.deleted_at)],
       canSend(env) ? btn('Bring back', async () => { saved(await api('POST', base + '/rollback', { env: env.slug, service: svc, key: x.key, version: x.version }), x.key + ' is back'); again(); }, 'sm') : ''])) ) : '');
 }

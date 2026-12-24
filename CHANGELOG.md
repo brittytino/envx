@@ -4,6 +4,13 @@ What each version added, newest first. To update, run the command you installed 
 
 ## Next
 
+- **Every error has its own screen,** with a picture, what happened in plain words, and a button for the next step: no connection, server restarting, page not found, locked, wrong network, expired links and more.
+- **envx comes back by itself.** When the server can't be reached, the page keeps looking and opens again as soon as it answers.
+- **Pictures on empty pages,** and an icon on every empty list, message and confirmation.
+- **Fixed:** opening envx while the server restarts could show a blank page, and a mistyped address showed plain text.
+
+## v0.6.0 (23 December 2026)
+
 - **A new look for the web app.** A sidebar on the computer, a bar at the bottom on the phone, larger text and an icon for everything.
 - **Dark and light theme.** Switch in the sidebar, on the sign-in page or under *Account*. It can also follow your device.
 - **A start page for each organization:** what needs you, the most used actions, all projects and the last 7 days.

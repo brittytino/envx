@@ -28,7 +28,7 @@ async function serverAccounts() {
   const list = h('div'), find = h('input', { type: 'search', id: 'find', placeholder: 'Find an account', 'aria-label': 'Find an account' }); let wait;
   const draw = async () => {
     const { users } = await api('GET', '/admin/users?q=' + enc(find.value.trim()));
-    list.replaceChildren(table(['Account', 'Signs in with', 'Organizations', 'Last active', ''], users.map((u) => [h('div', null, h('b', null, u.name || u.email), u.server_admin ? [' ', pill('server admin')] : null, u.disabled ? [' ', pill('disabled', 'gray')] : null, h('div', { class: 'muted small' }, u.email)), h('div', null, [u.password ? 'password' : null, ...u.identities].filter(Boolean).join(', ') || '—', u.two_factor ? h('div', { class: 'muted small' }, 'with two-factor') : null), u.orgs.filter((o) => !o.personal).map((o) => o.name).join(', ') || '—', when(u.last_active), h('button', { type: 'button', class: 'sm', onclick: () => manage(u) }, 'Manage')]), 'Nobody matches.'));
+    list.replaceChildren(table(['Account', 'Signs in with', 'Organizations', 'Last active', ''], users.map((u) => [h('div', null, h('b', null, u.name || u.email), u.server_admin ? [' ', pill('server admin')] : null, u.disabled ? [' ', pill('disabled', 'gray')] : null, h('div', { class: 'muted small' }, u.email)), h('div', null, [u.password ? 'password' : null, ...u.identities].filter(Boolean).join(', ') || '—', u.two_factor ? h('div', { class: 'muted small' }, 'with two-factor') : null), u.orgs.filter((o) => !o.personal).map((o) => o.name).join(', ') || '—', when(u.last_active), h('button', { type: 'button', class: 'sm', onclick: () => manage(u) }, 'Manage')]), ['people', 'Nobody matches.']));
   };
   // the server says no when something would be left without an owner, or when projects go along
   const drop = async (p, u) => { try { await api('DELETE', p); } catch (e) { if (e.why !== 'projects') throw e; setTimeout(() => confirmBox('Delete their projects too?', e.message, 'Delete everything', async () => { await api('DELETE', p + '?force=1'); toast('Account deleted'); draw(); }, u.email)); return; } toast('Account deleted'); };
@@ -46,7 +46,7 @@ async function serverAccounts() {
 }
 async function serverOrgs() {
   const { orgs } = await api('GET', '/admin/orgs'), team = orgs.filter((o) => !o.personal);
-  serverPage('orgs', 'Organizations', `${plural(team.length, 'organization')}, and ${plural(orgs.length - team.length, 'personal workspace')}. You see their size, never their variables.`, null, table(['Organization', 'Owners', 'People', 'Projects', 'Variables', 'Last active'], team.map((o) => [h('div', null, h('b', null, o.name), h('div', { class: 'muted small' }, o.slug)), o.owners.join(', ') || '—', num(o.members), num(o.projects), num(o.variables), when(o.last_active)]), 'No organization yet.'));
+  serverPage('orgs', 'Organizations', `${plural(team.length, 'organization')}, and ${plural(orgs.length - team.length, 'personal workspace')}. You see their size, never their variables.`, null, table(['Organization', 'Owners', 'People', 'Projects', 'Variables', 'Last active'], team.map((o) => [h('div', null, h('b', null, o.name), h('div', { class: 'muted small' }, o.slug)), o.owners.join(', ') || '—', num(o.members), num(o.projects), num(o.variables), when(o.last_active)]), ['building', 'No organization yet.']));
 }
 async function serverSSO() {
   const d = await api('GET', '/admin/sso'), env = d.source === 'environment', t = (k, ph) => h('input', { value: d[k] || '', placeholder: ph, disabled: env });
@@ -62,7 +62,7 @@ async function serverSSO() {
 }
 async function serverLog() {
   const box = h('div'), more = h('div', { style: 'margin-top:1rem' }); let all = [];
-  const load = async () => { const d = await api('GET', '/admin/audit?limit=100' + (all.length ? '&before=' + all[all.length - 1].id : '')); all = all.concat(d.events); box.replaceChildren(table(['When', 'Who', 'What', 'Where'], eventRows(all), 'Nothing yet.')); more.replaceChildren(d.more ? btn('Show older', load) : ''); };
+  const load = async () => { const d = await api('GET', '/admin/audit?limit=100' + (all.length ? '&before=' + all[all.length - 1].id : '')); all = all.concat(d.events); box.replaceChildren(table(['When', 'Who', 'What', 'Where'], eventRows(all), ['activity', 'Nothing yet.'])); more.replaceChildren(d.more ? btn('Show older', load) : ''); };
   serverPage('log', 'Server log', 'Sign-ins, accounts and settings. What happens inside an organization is in its own activity log.', null, box, more); await load();
 }
 

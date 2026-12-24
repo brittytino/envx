@@ -3,25 +3,25 @@
 
 // ---------- Claude asks to be let in ----------
 async function pageConnectApp(query) {
-  const show = (...x) => mount(layout(null, h('div', { class: 'blank' }, ...x))), id = query.get('app') || '';
-  const over = (text) => show(h('h1', null, 'That didn’t work'), h('p', null, text), h('a', { class: 'btn', href: '#/' }, 'Open envx'));
+  const show = (art, title, body, actions, tone) => mount(layout(null, scene(art, title, body, actions, { big: true, tone }))), id = query.get('app') || '';
+  const over = (text) => show('offline', 'The connection didn’t work', text, linkBtn('/', 'Open envx', 'home'), 'red');
   if (query.get('error')) return over(sentence(query.get('error')) + '.');
-  let d; try { d = await api('GET', '/apps/requests/' + enc(id)); } catch (e) { return over(e.message + '. Start again from the app.'); }
+  let d; try { d = await api('GET', '/apps/requests/' + enc(id)); } catch (e) { if (e.net || e.status > 499) throw e; return over(e.message + '. Start again from the app.'); }
   const values = h('input', { type: 'checkbox' }), radio = (v, on) => h('input', { type: 'radio', name: 'may', value: v, checked: on });
   const look = radio('look', true), change = radio('change'), opt = (input, title, text) => h('label', { class: 'check top' }, input, h('span', null, h('b', null, title), h('span', { class: 'muted small block' }, text)));
   const answer = (allow) => async () => {
     let r; try { r = await api('POST', '/apps/requests/' + enc(id), { allow, write: change.checked, values: values.checked }); } catch (e) {
       if (e.why !== 'session_old') throw e;
-      return show(h('h1', null, 'Please sign in once more'), h('p', null, 'This connection lasts for weeks, so envx wants to be sure it is you. You come back here right after.'), btn('Sign in again', () => signOut(location.hash), 'primary'));
+      return show('door', 'Please sign in once more', 'This connection lasts for weeks, so envx wants to be sure it is you. You come back here right after.', btn('Sign in again', () => signOut(location.hash), 'primary'));
     }
     location.href = r.redirect;
   };
-  show(h('h1', null, `Connect ${d.name}?`), h('p', null, 'It works as you, ', h('b', null, S.me.user.email), ': it reaches the projects you can open, and nothing more. Everything it does is in the activity log.'),
+  show('link', `Connect ${d.name}?`, [h('p', null, 'It works as you, ', h('b', null, S.me.user.email), ': it reaches the projects you can open, and nothing more. Everything it does is in the activity log.'),
     d.host ? h('p', { class: 'small' }, d.official ? [h('span', { class: 'yes' }, icon('check')), ' '] : null, 'It answers to ', h('b', null, d.host), '.')
       : h('p', { class: 'live-note' }, icon('warn'), 'A program on your computer is asking. Only go on if you just started this yourself.'),
     h('div', { class: 'choices' }, opt(look, 'Look only', 'It sees projects, environments and the names of variables.'), opt(change, 'Look and change', 'It can also set, copy and delete variables. Where a second person has to approve, it can only ask.')),
-    h('div', { class: 'choices' }, opt(values, 'Let it read values', 'Values it reads become part of the conversation. Leave this off unless you need it: it can set, compare and copy variables without seeing them.')),
-    h('div', { class: 'row' }, btn('Connect', answer(true), 'primary'), btn('No, cancel', answer(false))));
+    h('div', { class: 'choices' }, opt(values, 'Let it read values', 'Values it reads become part of the conversation. Leave this off unless you need it: it can set, compare and copy variables without seeing them.'))],
+    [btn('Connect', answer(true), 'primary'), btn('No, cancel', answer(false))]);
 }
 
 const SCOPE = { read: 'sees names', write: 'changes variables', values: 'reads values' };
@@ -62,7 +62,7 @@ function hostingCard(base, meta, isAdmin) {
         h('div', { class: 'muted small wrapany' }, t.state === 'error' ? [t.last_status.replace(/^error: /, ''), t.retry_at ? [' · next try ', until(t.retry_at)] : ''] : t.state === 'held' ? 'The variables are there, but ' + t.last_status.replace(/^held: /, '') : [plural(t.synced, 'variable'), t.last_sync_at ? [' · ', when(t.last_sync_at)] : '', t.deployed_at ? [' · deployed ', when(t.deployed_at)] : '']),
         leftOut(t.skipped, c.name), t.skipped.length ? h('div', null,
           t.skipped.some((k) => k.why === 'exists') ? btn('Replace the ones at ' + c.name, () => confirmBox('Replace them?', `envx writes its own values over what is at ${c.name} now, and looks after these variables from then on. The old values can’t be brought back.`, 'Replace', async () => { await api('POST', at(t) + '/replace', { names: t.skipped.filter((k) => k.why === 'exists').map((k) => k.key) }); draw(); }), 'sm') : null) : null),
-      t.removing ? '' : h('div', { class: 'row tight' }, h('label', { class: 'check small', style: 'margin:0' }, h('input', { type: 'checkbox', checked: t.auto, onchange: patch(t, 'auto') }), 'Automatic'), btn('Send', async () => { await api('POST', at(t) + '/sync'); toast('On its way'); draw(); }, 'sm'), h('button', { type: 'button', class: 'sm danger', onclick: () => remove({ c, t }) }, 'Remove'))]), 'Nothing is sent yet.');
+      t.removing ? '' : h('div', { class: 'row tight' }, h('label', { class: 'check small', style: 'margin:0' }, h('input', { type: 'checkbox', checked: t.auto, onchange: patch(t, 'auto') }), 'Automatic'), btn('Send', async () => { await api('POST', at(t) + '/sync'); toast('On its way'); draw(); }, 'sm'), h('button', { type: 'button', class: 'sm danger', onclick: () => remove({ c, t }) }, 'Remove'))]), ['up', 'Nothing is sent yet.']);
     const left = connections.filter((c) => c.token_by_left).map((c) => h('p', { class: 'live-note' }, icon('warn'), `The ${c.name} token came from ${c.token_by}, who is not here any more. Replace it.`));
     return [...left, rows, h('div', { class: 'row' }, h('button', { type: 'button', class: connections.length ? '' : 'primary', onclick: () => hostingModal(base, meta, providers, connections, draw) }, icon('plus'), 'Send to a provider'),
       connections.map((c) => h('button', { type: 'button', class: 'sm ghost', onclick: () => tokenModal(c) }, `New ${c.name} token`)))];

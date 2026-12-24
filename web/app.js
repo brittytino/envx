@@ -4,7 +4,7 @@
 async function route() {
   S.page = (S.page || 0) + 1;
   document.querySelectorAll('.overlay').forEach((o) => o.remove()); // a dialog belongs to the page it was opened on
-  let org = null;
+  let org = null; const page = S.page, loaded = topLine(), signedOut = (x) => { if (x.message !== 'Please sign in') throw x; };
   try {
     if (!S.cfg) S.cfg = await api('GET', '/config');
     const raw = location.hash.replace(/^#/, '') || '/';
@@ -13,12 +13,13 @@ async function route() {
     const seg = path.split('/').filter(Boolean).map(decodeURIComponent);
 
     if (seg[0] === 'login') { if (S.cfg.first_run) return go('/signup'); return await pageLogin(query); }
-    if (seg[0] === 'signup') { if (!S.me) await loadMe().catch(() => {}); return S.me ? go('/') : await pageSignup(null, query); }
+    if (seg[0] === 'signup') { if (!S.me) await loadMe().catch(signedOut); return S.me ? go('/') : await pageSignup(null, query); }
     if (seg[0] === 'forgot') return pageForgot();
     if (seg[0] === 'reset') return pageReset(seg[1] || '');
-    if (seg[0] === 'join') { if (!S.me) await loadMe().catch(() => {}); return await pageSignup(seg[1]); }
+    if (seg[0] === 'join') { if (!S.me) await loadMe().catch(signedOut); return await pageSignup(seg[1]); }
 
-    if (!S.me) { try { await loadMe(); } catch {
+    if (!S.me) { try { await loadMe(); } catch (x) {
+      signedOut(x); // no connection is not the same as not signed in
       if (S.cfg.first_run) return go('/signup');
       if (seg.length) sessionStorage.setItem('envx.next', raw); // come back here after signing in
       return go('/login');
@@ -43,10 +44,10 @@ async function route() {
       if (seg[2] === 'p' && seg[3]) return await pageProject(org, seg[3], seg[4] || '', query);
       return await pageOrg(org);
     }
-    mount(layout(null, h('div', { class: 'blank main' }, h('h1', null, 'Not found'), h('p', null, 'This page doesn’t exist.'), h('a', { class: 'btn', href: '#/' }, 'Go home'))));
+    mount(layout(null, scene('missing', 'This page doesn’t exist', 'The address may have a typing mistake, or it is an old link.', [goHome(), btn('Search', openSearch, '', 'search')], { big: true, tone: 'red' })));
   } catch (e) {
-    if (e.message !== 'Please sign in') mount(S.me ? layout(org, blocked(e, org)) : h('div', { class: 'narrow err' }, e.message));
-  }
+    if (e.message !== 'Please sign in' && page === S.page) { if (!e.status && !e.net) console.error(e); mount(S.me ? layout(org, problem(e, org)) : outside(problem(e, org))); }
+  } finally { loaded(); }
 }
 
 window.addEventListener('hashchange', route);

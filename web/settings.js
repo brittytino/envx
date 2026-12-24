@@ -10,7 +10,7 @@ function settingsLayout(parts) {
 // Cards that load on their own: one that fails doesn't take the page with it.
 function loading(cardEl, load) {
   const box = h('div', { class: 'stack' }); cardEl.append(box);
-  const draw = async () => { try { box.replaceChildren(...[await load(draw)].flat().filter(Boolean)); } catch (e) { box.replaceChildren(h('p', { class: 'err' }, e.message)); } };
+  const draw = async () => { try { box.replaceChildren(...[await load(draw)].flat().filter(Boolean)); } catch (e) { box.replaceChildren(none(e.net ? 'plug' : 'warn', e.message), btn('Try again', draw, 'sm')); } };
   draw();
   return cardEl;
 }
@@ -33,7 +33,7 @@ async function pageSettings(org, proj, meta) {
     meta.services.length ? table(['Service', 'Folder', ''], meta.services.map((s) => [h('b', { class: 'mono' }, s.name), h('span', { class: 'mono' }, s.path || 'whole repo'), rank(meta.role) >= rank('member') ? h('div', { class: 'row tight' },
       h('button', { type: 'button', class: 'sm', onclick: () => { const p = h('input', { value: s.path, class: 'mono' }); modal('Folder of ' + s.name, field('Folder, from the top of the repo', p), (close) => [h('button', { type: 'button', onclick: close }, 'Cancel'), btn('Save', async () => { await api('PATCH', `${base}/services/${enc(s.name)}`, { path: p.value }); close(); refresh(); }, 'primary')]); } }, 'Edit'),
       isAdmin ? h('button', { type: 'button', class: 'sm danger', onclick: () => confirmBox('Delete ' + s.name + '?', 'It goes to the trash with its variables and can be restored for 30 days.', 'Delete', async () => { await api('DELETE', `${base}/services/${enc(s.name)}`); refresh(); }) }, 'Delete') : null) : '']))
-      : h('p', { class: 'muted' }, 'No services. This project has one set of variables for the whole repo.'),
+      : none('layers', 'No services. This project has one set of variables for the whole repo.'),
     rank(meta.role) >= rank('member') ? h('div', { class: 'row foot' }, h('div', { class: 'grow' }, field('New service', sn)), h('div', { class: 'grow' }, field('Folder', sp)), btn('Add', async () => { await api('POST', `${base}/services`, { name: sn.value, path: sp.value }); refresh(); })) : null);
 
   // ---- environments
@@ -58,7 +58,7 @@ async function pageSettings(org, proj, meta) {
     const role = pick(['viewer', 'member', 'admin'], 'member');
     return [h('div', { role: 'radiogroup' }, mode(false, 'Everyone in ' + meta.org.name, 'With the role they have in the organization. Guests still have to be added.'), mode(true, 'Only people who are added here', 'Admins of the organization can always open it.')),
       table(['Added', 'Role here', ''], d.given.map((g) => [h('div', null, h('b', null, g.kind === 'group' ? 'Group ' + g.label : g.name || g.label), g.kind === 'user' ? h('div', { class: 'muted small' }, g.label) : null),
-        pick(['viewer', 'member', 'admin'], g.role, { class: 'sm', 'aria-label': 'Role of ' + g.label, onchange: (e) => put({ kind: g.kind, id: g.id, role: e.target.value }) }), h('button', { type: 'button', class: 'sm danger', onclick: () => put({ kind: g.kind, id: g.id, role: '' }) }, 'Remove')]), 'Nobody was added on their own.'),
+        pick(['viewer', 'member', 'admin'], g.role, { class: 'sm', 'aria-label': 'Role of ' + g.label, onchange: (e) => put({ kind: g.kind, id: g.id, role: e.target.value }) }), h('button', { type: 'button', class: 'sm danger', onclick: () => put({ kind: g.kind, id: g.id, role: '' }) }, 'Remove')]), ['people', 'Nobody was added on their own.']),
       h('div', { class: 'row foot' }, h('div', { class: 'grow' }, field('Add a person or group', who)), field('Role', role), btn('Add', async () => { const [kind, id] = who.value.split(':'); if (id) await put({ kind, id, role: role.value }); }))];
   }) : null;
 
@@ -67,7 +67,7 @@ async function pageSettings(org, proj, meta) {
     const d = await api('GET', base + '/trusts');
     const what = (t) => ({ github: 'GitHub', gitlab: 'GitLab' }[t.provider] || t.issuer);
     return [table(['Repo', 'Gets', 'Last used', ''], d.trusts.map((t) => [h('div', null, h('b', { class: 'mono' }, t.repo), h('div', { class: 'muted small' }, what(t) + (t.ref ? ' · ' + t.ref : ' · any branch'))), `${envName(t.env)} · ${t.service || 'every service'}`, when(t.last_used),
-      h('button', { type: 'button', class: 'sm danger', onclick: () => confirmBox('Stop trusting ' + t.repo + '?', 'Its CI jobs can’t read variables any more.', 'Stop', async () => { await api('DELETE', `${base}/trusts/${t.id}`); again(); }) }, 'Remove')]), 'No CI is allowed in yet.'),
+      h('button', { type: 'button', class: 'sm danger', onclick: () => confirmBox('Stop trusting ' + t.repo + '?', 'Its CI jobs can’t read variables any more.', 'Stop', async () => { await api('DELETE', `${base}/trusts/${t.id}`); again(); }) }, 'Remove')]), ['git', 'No CI is allowed in yet.']),
       h('div', null, h('button', { type: 'button', onclick: () => trustModal(d.audience, again) }, icon('plus'), 'Allow a repo'))];
   }) : null;
   function trustModal(audience, done) {
@@ -89,7 +89,7 @@ async function pageSettings(org, proj, meta) {
   const tokens = isAdmin ? loading(card('Access tokens', 'For servers, and for CI that can’t use the option above. A token can only read.'), async (again) => {
     const d = await api('GET', base + '/tokens');
     return [table(['Token', 'Opens', 'Expires', ''], d.tokens.map((t) => [h('div', null, h('b', null, t.name), h('div', { class: 'muted small' }, 'used ', when(t.last_used), t.allowed_ips.length ? ' · ' + t.allowed_ips.join(', ') : ''), tokenIssues(t)), `${t.env ? envName(t.env) : 'every environment'} · ${t.service || 'every service'}`, t.expires_at ? until(t.expires_at) : 'never',
-      h('button', { type: 'button', class: 'sm danger', onclick: () => revokeToken(`${base}/tokens/${t.id}`, t, again) }, 'Revoke')]), 'No tokens.'),
+      h('button', { type: 'button', class: 'sm danger', onclick: () => revokeToken(`${base}/tokens/${t.id}`, t, again) }, 'Revoke')]), ['key', 'No tokens.']),
       h('div', null, h('button', { type: 'button', onclick: () => tokenModal(d.max_days, again) }, icon('plus'), 'New token'))];
   }) : null;
   function tokenModal(max, done) {
@@ -132,7 +132,7 @@ function trashTable(org, items, done) {
     }
   };
   return table(['What', 'Deleted', 'Gone for good', ''], items.map((t) => [h('div', null, h('b', null, t.title), h('div', { class: 'muted small' }, KIND[t.kind] + (t.kind === 'project' ? '' : ' of ' + t.project) + ' · ' + plural(t.variables, 'variable'))), [t.deleted_by + ' · ', when(t.deleted_at)], until(t.purge_at),
-    h('div', { class: 'row tight' }, t.can_restore ? btn('Restore', restore(t), 'sm') : null, t.can_purge ? h('button', { type: 'button', class: 'sm danger', onclick: () => confirmBox('Delete ' + t.title + ' for good?', `Its ${plural(t.variables, 'variable')} and all their history are gone after this. Nobody can bring them back.`, 'Delete for good', async () => { await api('DELETE', `/orgs/${enc(org)}/trash/${t.id}`); done(); }, t.name) }, 'Delete for good') : null)]), 'The trash is empty.');
+    h('div', { class: 'row tight' }, t.can_restore ? btn('Restore', restore(t), 'sm') : null, t.can_purge ? h('button', { type: 'button', class: 'sm danger', onclick: () => confirmBox('Delete ' + t.title + ' for good?', `Its ${plural(t.variables, 'variable')} and all their history are gone after this. Nobody can bring them back.`, 'Delete for good', async () => { await api('DELETE', `/orgs/${enc(org)}/trash/${t.id}`); done(); }, t.name) }, 'Delete for good') : null)]), ['trash', 'The trash is empty.']);
 }
 
 // ---------- webhooks of one project ----------
@@ -141,7 +141,7 @@ function webhooksCard(base, isAdmin) {
   return loading(card('Notifications', 'Tell Slack, Discord or any HTTPS address when variables change. Names only, never values.'), async (again) => {
     const { webhooks } = await api('GET', base + '/webhooks'), url = h('input', { type: 'password', autocomplete: 'off', placeholder: 'https://hooks.slack.com/services/…' });
     return [table(['Goes to', 'Last result', ''], webhooks.map((w) => [w.host, w.last_status ? [w.last_status === 'ok' ? 'delivered' : w.last_status, ' · ', when(w.last_at)] : 'not used yet', h('div', { class: 'row tight' },
-      btn('Test', async () => { const r = await api('POST', `${base}/webhooks/${w.id}/test`); toast(r.status === 'ok' ? 'Delivered' : r.status, r.status !== 'ok'); again(); }, 'sm'), btn('Remove', async () => { await api('DELETE', `${base}/webhooks/${w.id}`); again(); }, 'sm danger'))]), 'Nobody is told yet.'),
+      btn('Test', async () => { const r = await api('POST', `${base}/webhooks/${w.id}/test`); toast(r.status === 'ok' ? 'Delivered' : r.status, r.status !== 'ok'); again(); }, 'sm'), btn('Remove', async () => { await api('DELETE', `${base}/webhooks/${w.id}`); again(); }, 'sm danger'))]), ['link', 'Nobody is told yet.']),
       h('div', { class: 'row foot' }, h('div', { class: 'grow' }, field('Webhook address', url)), btn('Add', async () => {
         const r = await api('POST', base + '/webhooks', { url: url.value }); again();
         secretBox('Webhook added', 'For your own endpoint, check the X-Envx-Signature header (HMAC-SHA256 of the body) with this secret. Slack and Discord don’t need it.', r.secret);
@@ -166,7 +166,7 @@ function githubCard(base, meta, isAdmin) {
     const sync = (id) => async () => { await api('POST', base + '/github/sync', id ? { target: id } : {}); toast('On its way to GitHub'); draw(); };
     const rows = table(['From', 'To', 'State', ''], st.targets.map((t) => [h('b', null, `${t.env} · ${t.service || 'shared'}`), [t.github_environment ? 'environment ' + t.github_environment : 'repository secrets', t.prefix ? h('div', { class: 'muted small' }, 'prefix ' + t.prefix) : null],
       h('div', null, h('span', { class: t.state === 'error' ? 'warned' : '' }, t.state === 'error' ? icon('warn') : null, STATE[t.state] || t.last_status || 'not sent yet'), h('div', { class: 'muted small' }, t.state === 'error' ? [t.last_status, t.retry_at ? [' · next try ', when(t.retry_at)] : ''] : [plural(t.synced, 'secret'), t.last_sync_at ? [' · ', when(t.last_sync_at)] : '']), leftOut(t.skipped || [], 'GitHub'), (t.skipped || []).length ? h('div', null, t.skipped.some((k) => k.why === 'exists') ? btn('Replace the ones in GitHub', async () => { await api('PATCH', `${base}/github/targets/${t.id}`, { replace: true }); toast('On its way to GitHub'); draw(); }, 'sm') : null) : null),
-      h('div', { class: 'row tight' }, h('label', { class: 'check small', style: 'margin:0' }, h('input', { type: 'checkbox', checked: t.auto, onchange: async (e) => { try { await api('PATCH', `${base}/github/targets/${t.id}`, { auto: e.target.checked }); toast('Saved'); } catch (x) { fail(x); draw(); } } }), 'Automatic'), btn('Send', sync(t.id), 'sm'), h('button', { type: 'button', class: 'sm danger', onclick: () => remove(t) }, 'Remove'))]), 'Nothing is copied yet. Choose what to send below.');
+      h('div', { class: 'row tight' }, h('label', { class: 'check small', style: 'margin:0' }, h('input', { type: 'checkbox', checked: t.auto, onchange: async (e) => { try { await api('PATCH', `${base}/github/targets/${t.id}`, { auto: e.target.checked }); toast('Saved'); } catch (x) { fail(x); draw(); } } }), 'Automatic'), btn('Send', sync(t.id), 'sm'), h('button', { type: 'button', class: 'sm danger', onclick: () => remove(t) }, 'Remove'))]), ['git', 'Nothing is copied yet. Choose what to send below.']);
     const env = pick(meta.envs.map((e) => [e.slug, e.name]), (meta.envs[meta.envs.length - 1] || {}).slug), svc = pick([['', 'Shared'], ...meta.services.map((s) => [s.name, s.name])]);
     const ghEnv = h('input', { placeholder: 'optional' }), prefix = h('input', { placeholder: 'optional', class: 'mono' }), auto = h('input', { type: 'checkbox', checked: true });
     const purge = (path, title, n, text) => modal(title, h('p', { class: 'muted' }, text), (close) => [h('button', { type: 'button', onclick: close }, 'Cancel'),

@@ -105,7 +105,7 @@ async function openSearch() {
     shown = items.filter((x) => words.every((w) => text(x).includes(w)));
     if (words.length) shown.sort((a, b) => b.t.toLowerCase().startsWith(words[0]) - a.t.toLowerCase().startsWith(words[0]));
     list.replaceChildren(...shown.map((x, i) => h('div', { role: 'option', id: 'hit' + i, class: 'hit', onclick: () => take(i), onmousemove: () => { if (at !== i) { at = i; mark(); } } }, h('span', { class: 'dot' }, icon(x.ic)), h('span', { class: 'grow' }, x.t), h('span', { class: 'muted small' }, x.sub))));
-    if (!shown.length) { box.removeAttribute('aria-activedescendant'); list.replaceChildren(h('p', { class: 'muted none' }, 'Nothing matches.')); }
+    if (!shown.length) { box.removeAttribute('aria-activedescendant'); list.replaceChildren(h('div', { class: 'nohit' }, drawing('lens'), h('b', null, 'Nothing matches'), h('p', { class: 'muted' }, 'Try the name of a page, a project or an action.'))); }
     mark();
   };
   const close = modal('Search', h('div', { class: 'search-box' }, h('div', { class: 'search-in' }, icon('search'), box), list));

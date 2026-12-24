@@ -51,9 +51,12 @@ const linkTo = (path, ...kids) => h('a', { href: '#' + path }, ...kids);
 const linkBtn = (path, label, ic, cls) => h('a', { href: '#' + path, class: 'btn ' + (cls || '') }, ic ? icon(ic) : null, label);
 const command = (t) => h('div', { class: 'cmd' }, h('pre', { tabindex: '0' }, t), iconBtn('copy', 'Copy', () => copy(t)));
 
+// A small list without anything in it: an icon and one line.
+const none = (ic, ...text) => h('div', { class: 'hush' }, h('span', { class: 'dot' }, icon(ic)), h('p', null, text));
+
 // A table that turns into stacked blocks on a phone. The first cell is the block's title.
 function table(heads, rows, empty) {
-  if (!rows.length) return h('p', { class: 'muted none' }, empty || 'Nothing here.');
+  if (!rows.length) return none(...(Array.isArray(empty) ? empty : ['search', empty || 'Nothing here.']));
   return h('table', { class: 'list stacks' }, h('thead', null, h('tr', null, heads.map((x) => h('th', null, x)))),
     h('tbody', null, rows.map((r) => h('tr', r.props || null, (r.cells || r).map((c, i) => h('td', { 'data-l': i && heads[i] ? heads[i] : null, class: i && !heads[i] ? 'end' : null }, c))))));
 }
@@ -76,7 +79,7 @@ async function api(method, path, body) {
   // An answer for a page that was left meanwhile must not draw that page over the new one: its code stops here.
   const page = S.page, gone = () => method === 'GET' && page !== S.page && !/^\/(me|config)$|\/inbox$/.test(path), never = new Promise(() => {});
   let r;
-  try { r = await fetch('/api' + path, opt); } catch { if (gone()) return never; throw new Error('Can’t reach the server. Check your connection and try again.'); }
+  try { r = await fetch('/api' + path, opt); } catch { if (gone()) return never; throw Object.assign(new Error('Can’t reach the server. Check your connection and try again.'), { net: true }); }
   const text = await r.text();
   if (gone()) return never;
   let data; try { data = JSON.parse(text); } catch { data = text; }
@@ -85,13 +88,13 @@ async function api(method, path, body) {
     if (path !== '/me') go('/login'); // the /me probe fails quietly; callers decide where to go
     throw new Error('Please sign in');
   }
-  if (!r.ok) { const e = new Error(sentence((data && data.error) || r.statusText)); e.status = r.status; e.why = (data && data.why) || ''; e.otp = !!(data && data.otp_required); throw e; }
+  if (!r.ok) { const e = new Error(sentence((data && data.error) || (r.status > 501 ? 'envx is not answering right now. Try again in a moment.' : r.status >= 500 ? 'Something went wrong on the server' : r.statusText || 'That didn’t work'))); e.status = r.status; e.why = (data && data.why) || ''; e.otp = !!(data && data.otp_required); throw e; }
   return data;
 }
 const sentence = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
 function toast(msg, bad) {
-  const t = h('div', { class: 'toast' + (bad ? ' bad' : '') }, msg);
+  const t = h('div', { class: 'toast' + (bad ? ' bad' : '') }, icon(bad ? 'warn' : 'check'), h('span', null, msg));
   document.getElementById('toasts').append(t);
   setTimeout(() => t.remove(), bad ? 6000 : 2400);
 }
@@ -156,15 +159,16 @@ function modal(title, body, actions, wide) {
   (ov.querySelector('.modal input:not([readonly]):not([type=checkbox]):not([type=radio]),.modal textarea,.modal select') || ov.firstChild).focus();
   return close;
 }
+const withPicture = (ic, text) => h('div', { class: 'ask' }, h('span', { class: 'badge' }, icon(ic)), h('p', null, text));
 // Asks before something that can't simply be undone. `type` makes people type a word first.
 function confirmBox(title, text, okLabel, onOk, type) {
   const word = type ? h('input', { class: 'mono', autocomplete: 'off', oninput: () => { ok.disabled = word.value.trim() !== type; } }) : null;
   const ok = btn(okLabel, async () => { await onOk(); close(); }, 'primary danger-solid', null, { disabled: !!type });
-  const close = modal(title, h('div', null, h('p', { class: 'muted' }, text), word ? field(`Type ${type} to confirm`, word) : null), (c) => [h('button', { type: 'button', onclick: c }, 'Cancel'), ok]);
+  const close = modal(title, h('div', null, withPicture(/delete|remove|trash/i.test(okLabel + title) ? 'trash' : 'warn', text), word ? field(`Type ${type} to confirm`, word) : null), (c) => [h('button', { type: 'button', onclick: c }, 'Cancel'), ok]);
   return close;
 }
 // Shows something that can only be seen once.
-const secretBox = (title, text, value, more) => modal(title, h('div', null, h('p', { class: 'muted' }, text), h('pre', { class: 'once' }, value), more || null),
+const secretBox = (title, text, value, more) => modal(title, h('div', null, withPicture('key', text), h('pre', { class: 'once' }, value), more || null),
   (close) => [btn('Copy', () => copy(value), '', 'copy'), h('button', { type: 'button', class: 'primary', onclick: close }, 'Done')]);
 
 // ---------- roles ----------
@@ -208,17 +212,66 @@ function newOrgModal() {
 
 async function loadMe() { S.me = await api('GET', '/me'); }
 
-// Pages that an organization's rules keep closed say how to open them.
-function blocked(e, org) {
-  const name = orgOf(org).name || 'This organization';
-  const next = { need_2fa: S.me?.two_factor
-    ? ['Sign in again with your code', `${name} asks for two-factor. You have it, but this sign-in didn’t use it.`, btn('Sign in again', () => signOut(location.hash), 'primary')]
-    : ['Turn on two-factor first', `${name} asks everybody for two-factor. It takes a minute and needs an authenticator app on your phone.`, linkBtn('/account', 'Set it up', 'shield', 'primary')],
-  need_sso: ['Sign in with ' + (S.cfg.sso?.name || 'single sign-on'), `${name} only lets people in who signed in with ${S.cfg.sso?.name || 'single sign-on'}.`, S.cfg.sso ? btn('Continue with ' + S.cfg.sso.name, () => { sessionStorage.setItem('envx.next', location.hash.slice(1)); location.href = '/api/auth/sso/start'; }, 'primary') : null],
-  session_old: ['Please sign in again', e.message, btn('Sign in again', () => signOut(location.hash), 'primary')],
-  ip: ['Not from this network', e.message + ' Connect to the company network or VPN and try again.', btn('Try again', () => route(), 'primary')] }[e.why];
-  return next ? h('div', { class: 'blank' }, h('h1', null, next[0]), h('p', null, next[1]), next[2]) : h('div', { class: 'blank' }, h('h1', null, e.status === 404 ? 'Not found' : e.status === 403 ? 'You can’t open this' : 'That didn’t work'), h('p', null, e.message), h('a', { class: 'btn', href: '#/' }, 'Go home'));
+// ---------- screens with a picture ----------
+// A picture, what is going on, and what to do next. `text` is a line or a list of nodes. o.big: it is the whole page.
+// o.tone 'red' is for things that went wrong. o.photo puts one of the paintings behind the drawing, or in its place.
+function scene(art, title, text, actions, o = {}) {
+  return h('div', { class: 'blank' + (o.big ? ' big' : '') + (o.tone ? ' ' + o.tone : '') },
+    h('div', { class: 'say' }, h(o.big ? 'h1' : 'h2', null, title), typeof text === 'string' ? h('p', null, text) : text, actions ? h('div', { class: 'row' }, actions) : null),
+    h('div', { class: 'pic' + (o.photo ? ' photo ' + o.photo + (art ? ' dim' : '') : ''), 'aria-hidden': 'true' }, art ? drawing(art) : null));
 }
+// The frame for somebody who is not signed in: the painting next to it, as on the sign-in page.
+const outside = (...nodes) => h('div', { class: 'first quiet' }, h('div', { class: 'art', 'aria-hidden': 'true' }, h('img', { src: 'art.webp', alt: '' }), h('p', null, 'One .env for everyone')), h('main', { class: 'desk' }, themeButton(), h('span', { class: 'mark' }, 'env/x'), ...nodes));
+const goHome = () => linkBtn('/', 'Go to the start page', 'home');
+
+// Everything that can stop a page from opening, each with its own way out.
+function problem(e, org) {
+  const name = orgOf(org).name || 'This organization', sso = S.cfg?.sso, red = { big: true, tone: 'red' }, calm = { big: true };
+  const retry = (label = 'Try again') => btn(label, () => route(), 'primary', 'due');
+  if (e.net) return waitFor(navigator.onLine === false ? ['offline', 'You’re offline', 'Your device has no internet connection. Your variables are safe on the server.'] : ['offline', 'Can’t reach envx', 'Check your internet connection, or your VPN if you use one. Your variables are safe on the server.']);
+  if ([502, 503, 504].includes(e.status)) return waitFor(['down', 'envx is taking a short break', 'The server is starting again or being updated. That usually takes less than a minute, and nothing is lost.']);
+  if (e.why === 'need_2fa') return S.me?.two_factor
+    ? scene('phone', 'Sign in again with your code', `${name} asks for two-factor. You have it, but this sign-in didn’t use it.`, btn('Sign in again', () => signOut(location.hash), 'primary'), calm)
+    : scene('phone', 'Turn on two-factor first', `${name} asks everybody for two-factor. It takes a minute and needs an authenticator app on your phone.`, linkBtn('/account', 'Set it up', 'shield', 'primary'), calm);
+  if (e.why === 'need_sso') return scene('door', 'Sign in with ' + (sso?.name || 'single sign-on'), `${name} only lets people in who signed in with ${sso?.name || 'single sign-on'}.`, sso ? btn('Continue with ' + sso.name, () => { sessionStorage.setItem('envx.next', location.hash.slice(1)); location.href = '/api/auth/sso/start'; }, 'primary') : goHome(), calm);
+  if (e.why === 'session_old') return scene('door', 'Please sign in again', e.message, btn('Sign in again', () => signOut(location.hash), 'primary'), calm);
+  if (e.why === 'ip') return scene('wall', 'Not from this network', e.message + ' Connect to the company network or VPN and try again.', [retry(), goHome()], red);
+  if (e.status === 429) return scene('wait', 'A little too fast', e.message + '.', [retry(), goHome()], calm);
+  if (e.status === 404) return scene('missing', 'This isn’t here', 'It was deleted or renamed, or you were not added to it. An admin of the organization can tell.', [goHome(), S.me ? btn('Search', openSearch, '', 'search') : null], red);
+  if (e.status === 403) return scene('locked', 'You can’t open this', [h('p', null, e.message + '.'), h('p', null, 'An admin of the organization can give you access.')], goHome(), red);
+  if (e.status && e.status < 500) return scene('broken', 'That didn’t work', e.message + '.', [retry(), goHome()], red);
+  return scene('broken', 'Something broke', [h('p', null, e.status ? 'The server had a problem with this page. Your variables are not affected.' : 'This page has a problem. Loading it again often helps. Your variables are not affected.'),
+    h('details', null, h('summary', null, 'Details to report'), h('pre', null, [e.status ? 'Server error ' + e.status : e.name, e.message, herePath()].filter(Boolean).join('\n')))], [btn('Load again', () => location.reload(), 'primary', 'due'), goHome()], red);
+}
+// The server can't be reached: look again by itself, soon at first and then less often, and open the page as soon as it is back.
+function waitFor([art, title, text]) {
+  const says = h('p', { class: 'small tries' }), pause = [3, 5, 10, 15, 30];
+  const look = async () => {
+    says.textContent = 'Looking …';
+    try { if ((await fetch('/api/config', { cache: 'no-store' })).ok) { clearInterval(tick); if (box.isConnected) route(); return; } } catch { /* still away */ }
+    n++; left = pause[Math.min(n, pause.length - 1)]; if (box.isConnected) says.textContent = `Not yet. Trying again in ${left} s.`;
+  };
+  let n = 0, left = pause[0], seen = false, busy = false;
+  const now = async () => { if (busy) return; busy = true; try { await look(); } finally { busy = false; } };
+  const box = scene(art, title, [h('p', { role: 'status' }, text), says], btn('Try now', now, 'primary', 'due'), { big: true, tone: 'red' });
+  says.textContent = `Trying again in ${left} s.`;
+  const tick = setInterval(() => {
+    if (box.isConnected) seen = true; else { if (seen) { clearInterval(tick); window.removeEventListener('online', now); } return; }
+    if (busy || document.hidden) return;
+    if (--left <= 0) now(); else says.textContent = says.textContent.replace(/\d+ s/, left + ' s');
+  }, 1000);
+  window.addEventListener('online', now);
+  return box;
+}
+// A thin line at the top while a page takes longer than a blink.
+function topLine() {
+  const bar = h('div', { class: 'loading', role: 'progressbar', 'aria-label': 'Loading' }), t = setTimeout(() => document.body.append(bar), 200);
+  return () => { clearTimeout(t); bar.remove(); };
+}
+// The connection drops while a page is open: say so, and leave the page and what was typed alone.
+window.addEventListener('offline', () => { if (!document.querySelector('.netbar,.blank .tries')) document.body.append(h('div', { class: 'netbar', role: 'status' }, icon('plug'), h('span', null, 'You’re offline. Saving works again when you are back.'))); });
+window.addEventListener('online', () => { const b = document.querySelector('.netbar'); if (b) { b.remove(); toast('You’re back online'); } });
+
 async function signOut(back) {
   await api('POST', '/auth/logout'); S.me = null;
   if (back) sessionStorage.setItem('envx.next', back.replace(/^#/, ''));
