@@ -312,7 +312,7 @@ func TestGitHubLogin(t *testing.T) {
 	gh.emails = []map[string]any{{"email": "carol@example.com", "verified": true, "primary": true}}
 	// Even a verified address isn't enough: whoever has the mailbox today may not own this account, and whoever
 	// typed the address at sign-up may not own the mailbox. The account's own password decides.
-	if r := githubLogin(t, c, "good-code", ""); sessionCookie(r) != nil || !strings.Contains(r.Header.Get("Location"), "already+exists") {
+	if r := githubLogin(t, c, "good-code", ""); sessionCookie(r) != nil || r.Header.Get("Location") != "/#/login?connect=1" {
 		t.Fatalf("a matching address must not open a password account: %s", r.Header.Get("Location"))
 	}
 	asBrowser(c, password)

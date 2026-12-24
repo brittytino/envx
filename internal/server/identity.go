@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -90,7 +91,7 @@ func (a *App) externalUser(p *Principal, x extProfile, inviteToken string) (stri
 		}
 		u.Email = strings.ToLower(inv.Email)
 	case a.signupMode() != "open" && !x.open:
-		return "", errf(403, "sign-up is invite-only; ask an admin for an invite link")
+		return "", &apiErr{code: 403, why: "not_connected", msg: "sign-up is invite-only; ask an admin for an invite link"}
 	}
 	if u.Name == "" {
 		u.Name, _, _ = strings.Cut(u.Email, "@")
@@ -196,7 +197,7 @@ func (a *App) mayOpen(p *Principal, u *User, x extProfile) error {
 	case pw == noPassword:
 		return errf(409, "an account for %s already exists. Sign in the way you did before, then connect %s under Account", u.Email, name)
 	default:
-		return errf(409, "an account for %s already exists. Sign in with your password, then connect %s under Account", u.Email, name)
+		return &apiErr{code: 409, why: "not_connected", msg: fmt.Sprintf("an account for %s already exists. Sign in with your password, then connect %s under Account", u.Email, name)}
 	}
 	if x.trusted {
 		a.mailUsers([]string{u.ID}, "Your account can be opened with "+name, "The server administrator connected your account to your company's "+name+". If that surprises you, talk to them.\n")

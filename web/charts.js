@@ -1,5 +1,5 @@
 'use strict';
-/* Two small charts. Colours belong to who did it, everywhere: people are red, machines are blue. */
+/* The charts. Colours belong to who did it, everywhere: people are red, machines are blue. */
 
 const SERIES = { human: ['People', 's1'], machine: ['CI and servers', 's2'], changes: ['Changes', 's1'] };
 const svg = (tag, attrs, ...kids) => {
@@ -64,7 +64,7 @@ function columnChart(title, sub, rows, keys) {
         g.append(svg('path', { class: SERIES[k][1], d: `M${x},${y0 + hgt}V${y0 + rad}Q${x},${y0} ${x + rad},${y0}H${x + w - rad}Q${x + w},${y0} ${x + w},${y0 + rad}V${y0 + hgt}Z` }));
       }
       s.append(g);
-      if ((rows.length - 1 - i) % every === 0) s.append(svg('text', { x: Math.min(left + step * (i + 0.5), W - 18), y: H - 8, 'text-anchor': 'middle' }, r.label));
+      if ((rows.length - 1 - i) % every === 0) s.append(svg('text', { x: Math.min(left + step * (i + 0.5), W - 24), y: H - 8, 'text-anchor': 'middle' }, r.label));
       return g;
     });
     s.addEventListener('pointermove', (e) => { const i = Math.floor((e.clientX - s.getBoundingClientRect().left - left) / step); show(i >= 0 && i < rows.length ? i : -1); });
@@ -104,4 +104,77 @@ function ring(done, all, small) {
 function spark(daily, of) {
   const v = daily.map(of), max = Math.max(1, ...v);
   return h('div', { class: 'spark', 'aria-hidden': 'true' }, daily.map((d, i) => h('i', { style: `height:${Math.max(6, (v[i] / max) * 100)}%`, title: `${utcDay(d.day)}: ${num(v[i])}` })));
+}
+
+// How much of each kind of work there was, now and in the period before. A team signs in a hundred times for each
+// token it makes, so every ring stands for ten times the ring inside it.
+function radarChart(axes, compare, days, onPick) {
+  const top = Math.max(10, ...axes.map((a) => Math.max(a.now, compare ? a.before : 0))), part = (v) => Math.log10(1 + v) / Math.log10(1 + top);
+  const rings = []; for (let v = 1; v <= top; v *= 10) rings.push(v);
+  const most = axes.reduce((a, b) => (b.now > a.now ? b : a)), tip = h('div', { class: 'tip', hidden: true });
+  const plot = h('div', { class: 'plot radar', tabindex: '0', role: 'img', 'aria-label': `What happened in the last ${days} days, by kind. Most: ${most.label}, ${num(most.now)}. Use the arrow keys to go around, or read the list next to it.` });
+  let at = -1, W = 0, H = 0, R = 0, dots = [], names = [];
+  const pos = (i, r) => { const w = (i / axes.length) * 2 * Math.PI - Math.PI / 2; return [W / 2 + Math.cos(w) * r, H / 2 + Math.sin(w) * r]; };
+  const shape = (of) => axes.map((a, i) => pos(i, part(a[of]) * R).map((n) => n.toFixed(1)).join(',')).join(' ');
+  function show(i) {
+    dots.forEach((d, j) => d.classList.toggle('on', j === i)); names.forEach((d, j) => d.classList.toggle('on', j === i));
+    at = i; tip.hidden = i < 0; if (i < 0) return;
+    const a = axes[i], [x, y] = pos(i, part(a.now) * R);
+    tip.replaceChildren(h('b', null, a.label), h('div', null, h('i', { class: 'key s1' }), h('span', null, `Last ${days} days`), h('b', null, num(a.now))), compare ? h('div', null, h('i', { class: 'key was' }), h('span', null, `${days} days before`), h('b', null, num(a.before))) : '');
+    tip.style.left = Math.min(Math.max(x - tip.offsetWidth / 2, 0), Math.max(0, W - tip.offsetWidth)) + 'px';
+    tip.style.top = (y - tip.offsetHeight - 14 < 0 ? y + 14 : y - tip.offsetHeight - 14) + 'px';
+  }
+  function draw() {
+    W = plot.clientWidth; if (!W) return;
+    R = Math.min(168, W / 2 - 74); H = 2 * R + 64;
+    const s = svg('svg', { width: W, height: H, 'aria-hidden': 'true' });
+    for (const v of rings) s.append(svg('circle', { cx: W / 2, cy: H / 2, r: part(v) * R, class: 'gl', fill: 'none' }));
+    s.append(svg('circle', { cx: W / 2, cy: H / 2, r: R, class: 'gl', fill: 'none' }));
+    axes.forEach((a, i) => { const [x, y] = pos(i, R); s.append(svg('line', { x1: W / 2, y1: H / 2, x2: x, y2: y, class: 'gl' })); });
+    if (compare) s.append(svg('polygon', { points: shape('before'), class: 'before' }));
+    s.append(svg('polygon', { points: shape('now'), class: 'shape' }));
+    for (const v of rings) if (part(v) * R > 24) { const [x, y] = [W / 2 + 4, H / 2 - part(v) * R + 13]; s.append(svg('text', { x, y, class: 'ringno' }, v >= 1000 ? num(v / 1000) + 'k' : String(v))); }
+    dots = axes.map((a, i) => { const [cx, cy] = pos(i, part(a.now) * R), c = svg('circle', { cx, cy, r: 4.5, class: 'point' }); s.append(c); return c; });
+    names = axes.map((a, i) => { const [x, y] = pos(i, R + 14), side = Math.round(x - W / 2); const t = svg('text', { x, y: y + (Math.abs(side) < 5 ? (y < H / 2 ? -2 : 10) : 4), 'text-anchor': Math.abs(side) < 5 ? 'middle' : side > 0 ? 'start' : 'end', class: 'spoke' }, a.label); s.append(t); return t; });
+    const near = (e) => { const b = s.getBoundingClientRect(), x = e.clientX - b.left - W / 2, y = e.clientY - b.top - H / 2; return Math.hypot(x, y) > R + 60 ? -1 : (Math.round(((Math.atan2(y, x) + Math.PI / 2) / (2 * Math.PI)) * axes.length) + axes.length) % axes.length; };
+    s.addEventListener('pointermove', (e) => show(near(e))); s.addEventListener('pointerleave', () => show(-1));
+    s.addEventListener('click', (e) => { const i = near(e); if (i >= 0 && e.pointerType !== 'touch') onPick(axes[i]); else show(i); });
+    plot.replaceChildren(s, tip); show(-1);
+  }
+  plot.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && at >= 0) return onPick(axes[at]);
+    const n = axes.length, to = { ArrowRight: (at + 1) % n, ArrowLeft: (at + n - (at < 0 ? 0 : 1)) % n, Escape: -1 }[e.key]; if (to === undefined) return;
+    e.preventDefault(); show(to);
+  });
+  plot.addEventListener('blur', () => show(-1));
+  new ResizeObserver(() => { if (plot.clientWidth !== W) draw(); }).observe(plot);
+  requestAnimationFrame(draw);
+  return plot;
+}
+
+// When people work: a week from Monday to Sunday, two hours per field, in the reader's own time zone.
+function weekChart(times) {
+  const DAYS = [1, 2, 3, 4, 5, 6, 0].map((d) => new Date(2024, 0, 7 + d).toLocaleDateString(undefined, { weekday: 'short' })), hour = (n) => String(n).padStart(2, '0') + ':00';
+  const cells = DAYS.map(() => Array(12).fill(0));
+  for (const [t, n] of times) { const d = new Date(t * 1000); cells[(d.getDay() + 6) % 7][d.getHours() >> 1] += n; }
+  const all = cells.flat(), max = Math.max(1, ...all), best = all.indexOf(max), name = (i) => `${DAYS[Math.floor(i / 12)]}, ${hour((i % 12) * 2)} to ${hour((i % 12) * 2 + 2)}`;
+  const level = (n) => (n ? Math.max(1, Math.ceil((n / max) * 4)) : 0), tip = h('div', { class: 'tip', hidden: true });
+  let at = -1;
+  const boxes = all.map((n) => h('i', { class: 'heat h' + level(n) }));
+  const show = (i) => {
+    boxes[at]?.classList.remove('on'); at = i; tip.hidden = i < 0; if (i < 0) return;
+    const b = boxes[i]; b.classList.add('on'); tip.replaceChildren(h('b', null, name(i)), h('div', null, plural(all[i], 'action')));
+    tip.style.left = Math.min(Math.max(b.offsetLeft + b.offsetWidth / 2 - tip.offsetWidth / 2, 0), Math.max(0, plot.clientWidth - tip.offsetWidth)) + 'px';
+    tip.style.top = (b.offsetTop - tip.offsetHeight - 8 < 0 ? b.offsetTop + b.offsetHeight + 8 : b.offsetTop - tip.offsetHeight - 8) + 'px';
+  };
+  const plot = h('div', { class: 'plot week', tabindex: '0', role: 'img', 'aria-label': `When people work. Busiest: ${name(best)}, ${plural(max, 'action')}. Use the arrow keys, or open the table below.`,
+    onpointermove: (e) => show(boxes.indexOf(e.target)), onpointerleave: () => show(-1), onblur: () => show(-1), onkeydown: (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 12, ArrowUp: -12 }[e.key]; if (!step && e.key !== 'Escape') return;
+      e.preventDefault(); show(step ? (at < 0 ? best : (at + step + 84) % 84) : -1);
+    } },
+    DAYS.flatMap((d, i) => [h('span', null, d), ...boxes.slice(i * 12, i * 12 + 12)]), h('span'), [0, 6, 12, 18].map((n) => h('span', { class: 'hr' }, hour(n))), tip);
+  return h('figure', { class: 'chart' }, h('figcaption', null, h('h3', null, 'When people work'), h('p', { class: 'muted small' }, all.some(Boolean) ? `Busiest: ${name(best)}. In your time zone, without reading.` : 'Nothing by people in this period.')),
+    plot, h('div', { class: 'legend small scale' }, 'Less', [0, 1, 2, 3, 4].map((n) => h('i', { class: 'heat h' + n })), 'More'),
+    h('details', null, h('summary', null, 'Show as a table'), h('div', { class: 'scroll' }, h('table', { class: 'list nums' }, h('thead', null, h('tr', null, h('th', null, 'From'), DAYS.map((d) => h('th', null, d)))),
+      h('tbody', null, Array.from({ length: 12 }, (_, i) => h('tr', null, h('td', null, hour(i * 2)), cells.map((r) => h('td', null, num(r[i]))))))))));
 }

@@ -31,6 +31,7 @@ async function route() {
       return o ? go('/o/' + o.slug) : go('/account');
     }
     if (seg[0] === 'account') return await pageAccount(query);
+    if (seg[0] === 'help') return pageHelp();
     if (seg[0] === 'connect') return await pageConnectApp(query);
     if (seg[0] === 'cli') return await pageCliApprove(query);
     if (seg[0] === 'server') return await pageServer(seg[1] || '');

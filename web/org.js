@@ -16,7 +16,6 @@ async function pageOrg(org) {
   // One thing to do next, the most urgent one.
   const next = inbox && inbox.todo ? [`${inbox.todo === 1 ? 'One request waits' : inbox.todo + ' requests wait'} for your answer`, linkBtn(`/o/${org}/inbox`, 'Open the inbox')]
     : guide && guide.left && !guide.hidden ? [GUIDE[guide.steps.find((x) => !x.done && !x.optional)?.id]?.[0] || 'Finish setting up this server', linkBtn('/server/guide', 'Continue setting up')]
-    : !S.me.two_factor && !S.cfg.sso ? ['Protect your account with a second step', linkBtn('/account', 'Turn on two-factor')]
     : team && admin && info.members.length < 2 ? ['Bring your team in', linkBtn(`/o/${org}/admin/people`, 'Invite people')]
     : ['Start any app with its variables', btn('Copy the command', () => copy('envx run -- npm run dev'), '', 'copy')];
   const health = team && admin ? h('a', { class: 'card health', href: `#/o/${org}/admin` }, h('p', { class: 'muted' }, 'Checking your organization…')) : null, week = h('div');
@@ -40,6 +39,7 @@ async function pageOrg(org) {
       h('div', { class: 'quick' }, can ? quick('plus', 'New project', () => newProjectModal(org)) : null, team && admin ? quick('people', 'Invite', async () => inviteModal(org, info, stay(() => pageOrg(org)))) : null,
         team ? quick('inbox', 'Inbox', `/o/${org}/inbox`, 'inbox-link') : null, quick('terminal', 'Terminal', '/cli'), admin ? quick('plug', 'Connect', `/o/${org}/admin/integrations`) : null, team && admin ? null : quick('search', 'Search', openSearch))),
     h('div', { class: 'callout' }, h('p', null, next[0]), next[1], h('img', { src: 'art.webp', alt: '' }))),
+  twoFactorNudge(),
   projects.length ? [h('div', { class: 'title-row' }, h('h2', null, 'Projects'), find), list]
     : can ? scene('crate', 'Add your first project', [h('p', null, 'A project is usually one git repo. Create it here, or let your terminal find the .env files you already have.'),
         h('details', null, h('summary', null, 'From the terminal'), h('pre', null, 'envx login\ncd your-repo\nenvx init --create --scan'))], btn('New project', () => newProjectModal(org), 'primary', 'plus'))

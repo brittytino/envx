@@ -78,7 +78,8 @@ type authReq struct {
 	Invite   string `json:"invite"`
 	Client   string `json:"client"` // "cli" returns a bearer token instead of a cookie
 	Device   string `json:"device"`
-	OTP      string `json:"otp"` // 2FA or recovery code
+	OTP      string `json:"otp"`     // 2FA or recovery code
+	Connect  bool   `json:"connect"` // also connect the GitHub account that waits in this browser
 }
 
 // signIn describes how somebody proved who they are.
@@ -263,7 +264,15 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request, p *Principal) 
 		return err
 	}
 	a.auditUser(p, who, "user.login", u.Email, strings.TrimSpace("password "+in.Client))
-	writeJSON(w, 200, map[string]any{"user": u, "token": tok})
+	out := map[string]any{"user": u, "token": tok}
+	if in.Connect && in.Client != "cli" {
+		if login, err := a.connectWaiting(w, r, p, who); err != nil {
+			out["connect_error"] = err.Error() // the password was right, so they are signed in either way
+		} else {
+			out["connected"] = login
+		}
+	}
+	writeJSON(w, 200, out)
 	return nil
 }
 

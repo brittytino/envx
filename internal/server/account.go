@@ -162,18 +162,52 @@ func (a *App) handle2FAEnable(w http.ResponseWriter, r *http.Request, p *Princip
 	if !ok {
 		return errf(400, "that code is not valid — check your phone's clock")
 	}
-	plain, hashed := []string{}, []string{}
+	plain, stored := newRecoveryCodes()
+	if _, err := a.db.Exec(`UPDATE users SET totp_enabled=1,totp_last=?,recovery_codes=? WHERE id=?`, step, stored, p.User.ID); err != nil {
+		return err
+	}
+	a.db.Exec(`UPDATE tokens SET mfa=1 WHERE id=?`, p.Tok.ID) // this session just proved it has the second factor
+	a.auditUser(p, p.User, "user.2fa.enable", p.User.Email, "")
+	writeJSON(w, 200, map[string]any{"recovery_codes": plain})
+	return nil
+}
+
+// newRecoveryCodes returns eight codes to show once, and their hashes to store.
+func newRecoveryCodes() (plain []string, stored string) {
+	hashed := []string{}
 	for i := 0; i < 8; i++ {
 		c := newID()[:10]
 		plain = append(plain, c[:5]+"-"+c[5:])
 		hashed = append(hashed, hashToken(c))
 	}
 	b, _ := json.Marshal(hashed)
-	if _, err := a.db.Exec(`UPDATE users SET totp_enabled=1,totp_last=?,recovery_codes=? WHERE id=?`, step, string(b), p.User.ID); err != nil {
+	return plain, string(b)
+}
+
+// POST /api/me/2fa/codes {code} replaces the recovery codes, for somebody who lost or used up theirs.
+func (a *App) handle2FACodes(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	if err := browserOnly(p); err != nil {
 		return err
 	}
-	a.db.Exec(`UPDATE tokens SET mfa=1 WHERE id=?`, p.Tok.ID) // this session just proved it has the second factor
-	a.auditUser(p, p.User, "user.2fa.enable", p.User.Email, "")
+	var in struct{ Code string }
+	if err := readJSON(r, &in); err != nil {
+		return err
+	}
+	if !a.rl.allow("2fa:"+p.User.ID, 10, 10*time.Minute) {
+		return errf(429, "too many attempts, try again in a few minutes")
+	}
+	need, ok := a.check2FA(p.User.ID, in.Code)
+	if !need {
+		return errf(400, "turn on two-factor first")
+	}
+	if !ok {
+		return errf(400, "that code is not valid")
+	}
+	plain, stored := newRecoveryCodes()
+	if _, err := a.db.Exec(`UPDATE users SET recovery_codes=? WHERE id=? AND totp_enabled=1`, stored, p.User.ID); err != nil {
+		return err
+	}
+	a.auditUser(p, p.User, "user.2fa.codes", p.User.Email, "")
 	writeJSON(w, 200, map[string]any{"recovery_codes": plain})
 	return nil
 }

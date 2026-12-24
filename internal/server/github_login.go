@@ -132,6 +132,9 @@ func (a *App) handleGitHubCallback(w http.ResponseWriter, r *http.Request, p *Pr
 		return nil
 	}
 	uid, err := a.externalUser(p, x, extra)
+	if ae, ok := err.(*apiErr); ok && ae.why == "not_connected" {
+		return a.askToConnect(w, r, x, extra)
+	}
 	if err != nil {
 		return fail(err)
 	}

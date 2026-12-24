@@ -170,6 +170,13 @@ func (a *App) auditFilter(orgID string, r *http.Request) (string, []any, error) 
 	if v := q.Get("action"); v != "" { // "secrets" matches secrets.pull, secrets.update, …
 		add(`(a.action=? OR a.action LIKE ? ESCAPE '\')`, v, like(v)+".%")
 	}
+	if v := q.Get("kind"); v != "" { // one of the kinds that the activity page counts
+		s, args, ok := kindFilter(v)
+		if !ok {
+			return "", nil, errf(400, "kind must be one of %s", strings.Join(activityKinds, ", "))
+		}
+		add(s, args...)
+	}
 	if q.Get("reads") == "0" { // only what changed something
 		add(`a.reads=0`)
 	}

@@ -4,6 +4,14 @@ What each version added, newest first. To update, run the command you installed 
 
 ## Next
 
+- **GitHub sign-in connects by itself.** Press *Continue with GitHub* with an account that envx doesn't know yet, sign in with your password once, and GitHub is enough from then on. Before, envx only said that sign-up is by invitation.
+- **Activity in numbers:** a radar of what your organization did, compared with the period before, events per day, when people work, and the most active people and projects. Click any of it to see its events in the log.
+- **Two-factor:** download the recovery codes and the setup key as files, and get new recovery codes when you lost yours.
+- **A quiet reminder** for people without two-factor. *Not now* hides it for weeks. Admins can send everybody one e-mail about it, at most once a week.
+- **Help** in the menu: the guides, and where to report a problem, suggest a feature or contribute.
+
+## v0.6.1 (24 December 2026)
+
 - **Every error has its own screen,** with a picture, what happened in plain words, and a button for the next step: no connection, server restarting, page not found, locked, wrong network, expired links and more.
 - **envx comes back by itself.** When the server can't be reached, the page keeps looking and opens again as soon as it answers.
 - **Pictures on empty pages,** and an icon on every empty list, message and confirmation.

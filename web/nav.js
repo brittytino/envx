@@ -44,6 +44,7 @@ function themeButton(cls) {
   b.draw = () => { const l = theme().light; b.replaceChildren(h('span', { class: 'dot' }, icon(l ? 'moon' : 'sun')), h('span', { class: 'grow' }, l ? 'Dark theme' : 'Light theme')); };
   b.draw(); return b;
 }
+const helpLink = () => { const on = herePath() === '/help'; return h('a', { href: '#/help', class: 'nav' + (on ? ' on' : ''), 'aria-current': on ? 'page' : null }, h('span', { class: 'dot' }, icon('help')), h('span', { class: 'grow' }, 'Help')); };
 const markEl = () => h('a', { class: 'brand', href: '#/', 'aria-label': 'envx, home' }, h('span', { class: 'mark' }, 'env/x'));
 
 function layout(org, ...content) {
@@ -56,7 +57,7 @@ function layout(org, ...content) {
     h('a', { class: 'skip', href: '#main', onclick: (e) => { e.preventDefault(); document.getElementById('main').focus(); } }, 'Skip to the page'),
     h('aside', { class: 'sidebar' }, h('div', { class: 'row side-top' }, markEl()), orgPicker(org),
       h('button', { type: 'button', class: 'finder', onclick: openSearch }, icon('search'), h('span', { class: 'grow' }, 'Search'), h('kbd', null, /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K')),
-      scroll, h('div', { class: 'side-foot' }, themeButton('nav'), h('a', { href: '#/account', class: 'me' + (onAccount ? ' on' : ''), 'aria-current': onAccount ? 'page' : null }, avatar(name), h('span', { class: 'grow' }, h('b', null, name), h('span', null, 'Your account'))))),
+      scroll, h('div', { class: 'side-foot' }, helpLink(), themeButton('nav'), h('a', { href: '#/account', class: 'me' + (onAccount ? ' on' : ''), 'aria-current': onAccount ? 'page' : null }, avatar(name), h('span', { class: 'grow' }, h('b', null, name), h('span', null, 'Your account'))))),
     h('header', { class: 'top' }, markEl(), orgPicker(org), h('a', { href: '#/account', class: 'to-me', 'aria-label': 'Your account' }, avatar(name))),
     h('main', { class: 'sheet', id: 'main', tabindex: '-1' }, ...content),
     h('nav', { class: 'dock', 'aria-label': 'Quick' }, dock.map(([p, t, ic]) => h('a', { href: '#' + p, class: (p === active ? 'on' : '') + (ic === 'inbox' ? ' inbox-link' : ''), 'aria-label': t, 'aria-current': p === active ? 'page' : null }, icon(ic), h('span', null, t))),
@@ -67,7 +68,7 @@ function layout(org, ...content) {
 }
 function menuSheet(groups, active) {
   const close = modal('Menu', h('div', { class: 'menu-sheet', onclick: (e) => { if (e.target.closest('a')) close(); } }, navLinks(groups, active, true),
-    h('div', { class: 'nav-group' }, h('p', { class: 'nav-title' }, 'You'), h('a', { href: '#/account', class: 'nav' }, h('span', { class: 'dot' }, icon('user')), h('span', { class: 'grow' }, 'Your account')), themeButton('nav'),
+    h('div', { class: 'nav-group' }, h('p', { class: 'nav-title' }, 'You'), h('a', { href: '#/account', class: 'nav' }, h('span', { class: 'dot' }, icon('user')), h('span', { class: 'grow' }, 'Your account')), helpLink(), themeButton('nav'),
       h('button', { type: 'button', class: 'nav', onclick: () => { close(); signOut().catch(fail); } }, h('span', { class: 'dot' }, icon('exit')), h('span', { class: 'grow' }, 'Sign out')))));
   paintInbox();
 }
@@ -92,7 +93,7 @@ async function openSearch() {
   document.querySelectorAll('.overlay').forEach((x) => x.remove());
   const last = localStorage.getItem('envx.org'), org = orgOf(last).slug || S.me.orgs[0]?.slug, o = orgOf(org);
   const items = navGroups(org).flatMap(([g, l]) => l.map(([p, t, ic]) => ({ t, sub: g || o.name, ic, run: () => go(p) })));
-  items.push({ t: 'Your account', sub: 'You', ic: 'user', run: () => go('/account') }, { t: 'Sign in a terminal', sub: 'You', ic: 'terminal', run: () => go('/cli') },
+  items.push({ t: 'Your account', sub: 'You', ic: 'user', run: () => go('/account') }, { t: 'Sign in a terminal', sub: 'You', ic: 'terminal', run: () => go('/cli') }, { t: 'Help and guides', sub: 'Help', ic: 'help', run: () => go('/help') }, { t: 'Report a problem or suggest a feature', sub: 'Help', ic: 'bulb', run: () => go('/help') },
     { t: theme().light ? 'Use the dark theme' : 'Use the light theme', sub: 'You', ic: theme().light ? 'moon' : 'sun', run: () => document.querySelector('.theme')?.click() },
     ...S.me.orgs.filter((x) => x.slug !== org).map((x) => ({ t: 'Switch to ' + x.name, sub: 'Organizations', ic: 'layers', run: () => go('/o/' + x.slug) })), { t: 'New organization', sub: 'Organizations', ic: 'plus', run: newOrgModal });
   let shown = [], at = 0;

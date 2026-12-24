@@ -76,7 +76,7 @@ Without this, everybody has an e-mail address and a password, and that is fine.
 
 - It is free, and envx can't see anybody's code.
 - **It lets nobody in by itself.** A new person still needs an invitation to one of their verified GitHub addresses.
-- You already have an account with a password? Connect GitHub to it under *Account*.
+- You already have an account with a password? Press **Continue with GitHub** and sign in with your password once. envx connects the two, and from then on GitHub is enough. The GitHub address can be a different one.
 
 For Okta, Entra ID or Google Workspace, use **Server → Single sign-on**. [Details](ADMIN.md#single-sign-on)
 

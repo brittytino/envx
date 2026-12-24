@@ -18,8 +18,11 @@ function chips(items, base, active) {
 function consolePage(org, active, title, sub, actions, ...body) {
   const personal = orgOf(org).personal, group = CONSOLE.map(([, items]) => items.filter(([k]) => !personal || PERSONAL.includes(k))).find((l) => l.some(([k]) => k === active)) || [];
   const ic = active === '' ? 'chart' : active === 'activity' ? 'activity' : (group.find(([k]) => k === active) || [])[2];
-  mount(layout(org, chips(group, `/o/${org}/admin`, active), pageHead(ic, title, sub, actions), h('div', { class: 'pane' }, ...body)));
+  const guide = GUIDE_PAGE[active], text = guide ? [sub ? sub + ' ' : null, guideLink(guide)] : sub;
+  mount(layout(org, chips(group, `/o/${org}/admin`, active), pageHead(ic, title, text, actions), h('div', { class: 'pane' }, ...body)));
 }
+// The guide that explains a page.
+const GUIDE_PAGE = { people: 'people', groups: 'people', access: 'people', temporary: 'people', rules: 'rules', tokens: 'ci', breaches: 'breaches', reviews: 'records', activity: 'records', integrations: 'hosting', trash: 'undo' };
 const adm = (org, p) => `/o/${org}/admin/${p}`;
 
 async function pageConsole(org, tab, id, query) {
@@ -61,7 +64,7 @@ async function pageMembers(org, _, query) {
   const idle = (m) => Date.now() / 1000 - m.last_active > 90 * 86400;
   const show = pick([['', 'Everyone'], ['no2fa', 'Without two-factor'], ['idle', 'Not active for 90 days'], ['guest', 'Guests'], ['admin', 'Admins and owners']], query.get('show') || '', { 'aria-label': 'Show', onchange: () => draw() });
   const keep = { no2fa: (m) => !m.two_factor && !m.sign_in.includes('sso'), idle, guest: (m) => m.role === 'guest', admin: (m) => rank(m.role) >= rank('admin') };
-  const list = h('div', { class: 'members' });
+  const list = h('div', { class: 'members' }), bare = d.members.filter((m) => keep.no2fa(m) && !m.disabled);
   const draw = () => {
     const f = find.value.trim().toLowerCase(), rows = d.members.filter((m) => (!f || (m.name + ' ' + m.email).toLowerCase().includes(f)) && (!keep[show.value] || keep[show.value](m)));
     list.replaceChildren(table(['Person', 'Role', 'Two-factor', 'Groups', 'Last active', ''], rows.map((m) => [
@@ -71,6 +74,8 @@ async function pageMembers(org, _, query) {
   draw();
   consolePage(org, 'people', 'People', `${plural(d.members.length, 'person', 'people')} in ${d.org.name}`, h('button', { type: 'button', class: 'primary', onclick: () => inviteModal(org, d, again) }, icon('plus'), 'Invite'),
     d.invites.length ? section('Invited, not here yet', null, null, table(['E-mail', 'Role', 'Expires', ''], d.invites.map((i) => [h('div', null, h('b', null, i.email), h('div', { class: 'muted small' }, 'by ' + (i.invited_by || 'somebody who left'))), i.role, until(i.expires_at), btn('Cancel', async () => { await api('DELETE', `/orgs/${enc(org)}/invites/${i.id}`); again(); }, 'sm')]))) : null,
+    bare.length ? h('div', { class: 'nudge' }, h('span', { class: 'dot' }, icon('shield')), h('div', { class: 'grow' }, h('b', null, `${plural(bare.length, 'person works', 'people work')} without two-factor`), h('span', { class: 'muted' }, S.cfg.email ? 'One friendly e-mail explains why and how. It can go out once a week.' : 'You can ask for it from everybody under Rules.')),
+      h('div', { class: 'row' }, S.cfg.email ? btn('Remind them', async () => { const r = await api('POST', `/orgs/${enc(org)}/remind-2fa`); toast(`Reminder sent to ${plural(r.sent, 'person', 'people')}`); }, 'sm', 'mail') : null, linkBtn(adm(org, 'rules'), 'Make it a rule', null, 'sm'))) : null,
     h('div', { class: 'row bar' }, h('div', { class: 'grow' }, find), show), list);
 }
 function roleSelect(org, mine, m, done) {
@@ -280,7 +285,7 @@ const ACTS = { 'secrets.pull': 'pulled variables', 'secrets.view': 'opened varia
   'user.login': 'signed in', 'user.login.failed': 'failed to sign in', 'cli.login': 'signed in on a terminal', 'github.connect': 'connected GitHub', 'github.disconnect': 'disconnected GitHub', 'webhook.create': 'added a webhook', 'webhook.delete': 'removed a webhook',
   'trust.refused': 'turned a CI job away', 'trust.use': 'let a CI job in', 'project.key.rotate': 'made a new encryption key', 'review.cancel': 'cancelled an access review', 'review.export': 'downloaded an access review', 'access.export': 'downloaded who can open what', 'org.delete': 'deleted the organization', 'group.sync': 'updated groups from single sign-on',
   'hook.broken': 'a webhook stopped working', 'hook.gap': 'the log stream has a gap', 'hook.lost': 'a message could not be delivered', 'github.sync': 'updated GitHub secrets', 'github.sync.start': 'sent variables to GitHub', 'github.sync.failed': 'could not update GitHub', 'github.sync.recovered': 'GitHub works again', 'github.renamed': 'the GitHub repository moved', 'github.target': 'chose what goes to GitHub', 'github.target.update': 'changed what goes to GitHub', 'github.target.delete': 'stopped copying to GitHub', 'github.cleanup': 'cleaned up in GitHub',
-  'user.signup': 'created an account', 'user.session.end': 'signed a device out', 'user.password.change': 'changed their password', 'user.password.reset': 'reset their password', 'user.password.link': 'made a password link', 'user.2fa.enable': 'turned on two-factor', 'user.2fa.disable': 'turned off two-factor', 'user.2fa.reset': 'reset two-factor', 'user.signin.reset': 'reset how somebody signs in', 'user.identity.connect': 'connected a sign-in', 'user.identity.disconnect': 'removed a sign-in',
+  'user.signup': 'created an account', 'user.session.end': 'signed a device out', 'user.password.change': 'changed their password', 'user.password.reset': 'reset their password', 'user.password.link': 'made a password link', 'user.2fa.enable': 'turned on two-factor', 'user.2fa.codes': 'made new recovery codes', 'member.remind': 'reminded people about two-factor', 'user.2fa.disable': 'turned off two-factor', 'user.2fa.reset': 'reset two-factor', 'user.signin.reset': 'reset how somebody signs in', 'user.identity.connect': 'connected a sign-in', 'user.identity.disconnect': 'removed a sign-in',
   'user.admin': 'became server admin', 'user.admin.add': 'made a server admin', 'user.admin.remove': 'took away server admin', 'user.disable': 'disabled an account', 'user.enable': 'enabled an account', 'user.delete': 'deleted an account', 'sso.update': 'changed single sign-on', 'sso.delete': 'turned off single sign-on', 'server.settings': 'changed the server settings', 'server.backup': 'made a backup', 'server.restore': 'restored a backup', 'server.key.rotate': 'made a new master key', 'server.mail': 'changed the e-mail settings', 'server.github_login': 'changed GitHub sign-in',
   'app.connect': 'connected an app', 'app.disconnect': 'disconnected an app', 'app.revoked': 'an app was cut off', 'hosting.connect': 'connected a hosting provider', 'hosting.disconnect': 'disconnected a hosting provider', 'hosting.token': 'replaced a hosting token', 'hosting.update': 'changed what goes to a provider', 'hosting.replace': 'took over variables at a provider', 'hosting.sync': 'updated a hosting provider', 'hosting.sync.failed': 'could not update a provider', 'hosting.sync.recovered': 'the provider works again', 'hosting.sync.held': 'a deployment waits for a variable' };
 const eventRows = (events) => events.map((e) => [h('span', { title: exact(e.at) }, ago(e.at)), h('div', null, h('span', null, e.actor === 'envx' ? 'envx itself' : e.actor.replace(/^token:/, 'token ')), e.ip ? h('div', { class: 'muted small' }, e.ip) : null), h('span', { title: e.action }, ACTS[e.action] || e.action), h('div', { class: 'small wrapany' }, e.project ? h('b', null, e.project + ' ') : null, e.target, e.detail ? h('div', { class: 'muted' }, e.detail) : null)]);
@@ -288,14 +293,18 @@ async function pageActivity(org, _, query) {
   const [{ projects }] = await Promise.all([api('GET', `/orgs/${enc(org)}/projects`)]);
   const val = (k) => query.get(k) || '';
   const q = h('input', { type: 'search', id: 'find', placeholder: 'Find a variable, person or place', 'aria-label': 'Find in the log', value: val('q') }), actor = h('input', { type: 'email', placeholder: 'maya@acme.com', value: val('actor') });
-  const what = pick([['', 'Everything'], ['secrets', 'Variables'], ['change', 'Approvals'], ['access', 'Temporary access'], ['member', 'People'], ['group', 'Groups'], ['token', 'Tokens'], ['project', 'Projects'], ['env', 'Environments'], ['policy', 'Rules'], ['user', 'Signing in'], ['github', 'GitHub'], ['incident', 'Breaches'], ['trash', 'Trash']], val('action'));
+  const what = pick([['', 'Everything'], ...WORK.map((k) => ['kind:' + k.kind, k.label]), ['access', 'Only temporary access'], ['project', 'Only projects'], ['env', 'Only environments'], ['policy', 'Only rules'], ['github', 'Only GitHub'], ['hosting', 'Only hosting providers'], ['incident', 'Only breaches'], ['trash', 'Only the trash']], val('kind') ? 'kind:' + val('kind') : val('action'));
   const proj = pick([['', 'Every project'], ...projects.map((p) => [p.slug, p.name])], val('project')), from = h('input', { type: 'date', value: val('from') }), to = h('input', { type: 'date', value: val('to') }), noReads = h('input', { type: 'checkbox', checked: val('reads') === '0' });
-  const state = () => { const s = new URLSearchParams(); for (const [k, e] of Object.entries({ q, actor, action: what, project: proj, from, to })) if (e.value.trim()) s.set(k, e.value.trim()); if (noReads.checked) s.set('reads', '0'); return s; };
+  const state = () => { const s = new URLSearchParams(); for (const [k, e] of Object.entries({ q, actor, action: what, project: proj, from, to })) if (e.value.trim()) { if (e.value.startsWith('kind:')) s.set('kind', e.value.slice(5)); else s.set(k, e.value.trim()); } if (noReads.checked) s.set('reads', '0'); return s; };
   const ask = () => { const s = state(); for (const [k, add] of [['from', 0], ['to', 1]]) if (s.get(k)) { const d = new Date(s.get(k) + 'T00:00'); d.setDate(d.getDate() + add); s.set(k, Math.floor(d / 1000)); } return s; };
-  const body = h('tbody'), more = h('div', { style: 'margin-top:1rem' }), files = h('div', { class: 'row' });
-  let last = 0, turn = 0;
+  const body = h('tbody'), more = h('div', { style: 'margin-top:1rem' }), files = h('div', { class: 'row' }), log = section('The log', 'Every single event, newest first.', files), numbers = h('div', { class: 'numbers' });
+  let last = 0, turn = 0, days = [7, 90].includes(+val('days')) ? +val('days') : 30;
+  const keepUrl = () => { const s = state(); if (days !== 30) s.set('days', days); history.replaceState(null, '', '#' + adm(org, 'activity') + (s.size ? '?' + s : '')); };
+  const only = (el, v) => { [q, actor, what, proj, from, to].forEach((x) => { x.value = ''; }); noReads.checked = false; el.value = v; load(true); log.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' }); };
+  const range = h('div', { class: 'seg', role: 'group', 'aria-label': 'Period' }, [7, 30, 90].map((n) => h('button', { type: 'button', 'aria-pressed': String(n === days), onclick: (e) => { days = n; range.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === e.target))); keepUrl(); count().catch(fail); } }, `${n} days`)));
+  const count = async () => { const mine = days, d = await api('GET', `/orgs/${enc(org)}/activity?days=${days}`); if (mine === days) numbers.replaceChildren(...activityNumbers(org, d, projects, { kind: (k) => only(what, 'kind:' + k), actor: (a) => only(actor, a), project: (p) => only(proj, p) })); };
   const load = async (fresh) => {
-    const mine = ++turn, s = ask(); if (fresh) { last = 0; history.replaceState(null, '', '#' + adm(org, 'activity') + (state().size ? '?' + state() : '')); } if (last) s.set('before', last);
+    const mine = ++turn, s = ask(); if (fresh) { last = 0; keepUrl(); } if (last) s.set('before', last);
     let d; try { d = await api('GET', `/orgs/${enc(org)}/audit?limit=100&${s}`); } catch (e) { return fail(e); }
     if (mine !== turn) return; // a newer search is on its way
     const rows = table(['When', 'Who', 'What', 'Where'], eventRows(d.events)).querySelectorAll('tbody tr');
@@ -307,10 +316,33 @@ async function pageActivity(org, _, query) {
   let wait; q.addEventListener('input', () => { clearTimeout(wait); wait = setTimeout(() => load(true), 250); });
   [actor, what, proj, from, to, noReads].forEach((e) => e.addEventListener('change', () => load(true)));
   const verify = btn('Check the seal', async () => { const r = await api('GET', `/orgs/${enc(org)}/audit/verify`); modal(r.ok ? 'The log is intact' : 'The log was changed', h('p', null, r.ok ? `${plural(r.checked, 'event')} checked. Nobody edited, removed or added one behind the scenes.${r.unsealed ? ` ${plural(r.unsealed, 'older event')} had no seal yet.` : ''}` : `Event ${r.first_bad} from ${exact(r.first_bad_at)} doesn’t match its seal. Somebody changed the database directly. Compare it with a backup.`)); }, '', 'shield');
-  consolePage(org, 'activity', 'Activity', 'Who did what, and when. Values are never recorded.', verify,
-    h('div', { class: 'filters' }, field('Search', q), field('Person', actor), field('What', what), field('Project', proj), field('From', from), field('Until', to)), h('div', { class: 'row bar' }, h('div', { class: 'grow' }, check('Only what changed something', noReads)), files),
-    h('table', { class: 'list stacks' }, h('thead', null, h('tr', null, ['When', 'Who', 'What', 'Where'].map((x) => h('th', null, x)))), body), more);
-  await load(true);
+  const filtered = state().size > 0;
+  log.append(h('div', { class: 'filters' }, field('Search', q), field('Person', actor), field('What', what), field('Project', proj), field('From', from), field('Until', to)), h('div', { class: 'row bar' }, h('div', { class: 'grow' }, check('Only what changed something', noReads)), verify),
+    h('div', { class: 'tablecard' }, h('table', { class: 'list stacks' }, h('thead', null, h('tr', null, ['When', 'Who', 'What', 'Where'].map((x) => h('th', null, x)))), body)), more);
+  consolePage(org, 'activity', 'Activity', 'Who did what, and when. Values are never recorded.', range, numbers, log);
+  await Promise.all([count(), load(true)]);
+  if (filtered) log.scrollIntoView(); // a link from another page is about these events
+}
+
+// The kinds of work in the order in which they stand around the radar. Short names go left and right.
+const WORK = [['reads', 'Reading', 'eye'], ['changes', 'Changing', 'edit'], ['connections', 'Connections', 'plug'], ['setup', 'Setup', 'gear'], ['approvals', 'Approvals', 'inbox'], ['signins', 'Signing in', 'user'], ['people', 'People', 'people'], ['tokens', 'Tokens', 'key']].map(([kind, label, ic]) => ({ kind, label, ic }));
+function activityNumbers(org, d, projects, see) {
+  const axes = WORK.map((k) => ({ ...k, ...d.kinds.find((x) => x.kind === k.kind) })), total = axes.reduce((n, a) => n + a.now, 0), was = axes.reduce((n, a) => n + a.before, 0), machine = d.daily.reduce((n, x) => n + x.machine, 0);
+  if (!total) return [scene('pulse', 'Nothing happened in this period', 'Choose a longer one, or come back when your team has started.')];
+  const change = (now, before) => (!d.compare ? '' : now === before ? 'same as before' : !before ? 'new' : `${now > before ? '+' : '−'}${num(Math.abs(Math.round(((now - before) / before) * 100)))}%`);
+  const title = (p) => projects.find((x) => x.slug === p)?.name || p, personal = orgOf(org).personal;
+  const top = (list, name, pick) => { const max = Math.max(1, ...list.map((x) => x.n)); return h('div', { class: 'ranks' }, list.map((x) => h('button', { type: 'button', title: 'Show in the log', onclick: () => pick(x.name) }, h('span', { class: 'grow wrapany' }, name(x.name)), meter([['s1', x.n]], max)))); };
+  return [
+    h('div', { class: 'figs' }, figure('activity', num(total), 'events', d.compare ? `${change(total, was)}${total === was ? '' : ` against the ${d.days} days before`}` : null, null, 'ink'), personal ? null : figure('people', num(d.active), d.active === 1 ? 'person was active' : 'people were active', null, adm(org, 'people')),
+      figure('bot', Math.round((machine / total) * 100) + '%', 'done by machines', 'CI, servers and envx itself'), figure(d.failed ? 'warn' : 'shield', num(d.failed), 'failed sign-ins', d.failed ? 'Look at them if you see one you don’t expect' : 'None in this period')),
+    h('section', { class: 'card shape-card' }, h('div', { class: 'shape-head' }, h('h3', null, 'What your organization did'), h('p', { class: 'muted small' }, 'Each ring is ten times the one inside it. Reading is only in the list, because apps read all the time. Choose a kind to see its events.'),
+      h('div', { class: 'legend small' }, h('span', null, h('i', { class: 'key s1' }), `Last ${d.days} days`), d.compare ? h('span', null, h('i', { class: 'key was' }), `${d.days} days before`) : h('span', { class: 'muted' }, `The comparison starts once there are ${2 * d.days} days of history.`))),
+      radarChart(axes.slice(1), d.compare, d.days, (a) => see.kind(a.kind)),
+      h('div', { class: 'kinds' }, [...axes].sort((a, b) => b.now - a.now).map((a) => h('button', { type: 'button', title: 'Show in the log', onclick: () => see.kind(a.kind) }, h('span', { class: 'dot' }, icon(a.ic)), h('span', { class: 'grow' }, a.label), h('span', { class: 'muted small' }, change(a.now, a.before)), h('b', null, num(a.now)))))),
+    h('div', { class: 'charts' }, columnChart(d.days > 31 ? 'Events per week' : 'Events per day', 'envx’s own work, such as updating a hosting provider, counts with the machines.', buckets(d.daily.map((x) => ({ ...x, changes: 0 }))), ['human', 'machine']), weekChart(d.times)),
+    h('div', { class: 'charts' }, personal || !d.people.length ? null : h('section', { class: 'card' }, h('h3', null, 'Most active people'), h('p', { class: 'muted small' }, 'Everything except reading.'), top(d.people, (x) => x, see.actor)),
+      d.projects.length ? h('section', { class: 'card' }, h('h3', null, 'Busiest projects'), h('p', { class: 'muted small' }, 'Changes, approvals and settings.'), top(d.projects, title, see.project)) : null),
+  ];
 }
 
 // ---------- access reviews ----------

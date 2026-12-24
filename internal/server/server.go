@@ -119,6 +119,7 @@ type App struct {
 
 	cliAuth cliAuthStore // pending browser-approved CLI logins
 	otp     otpStore     // signed in with GitHub, still owes a two-factor code
+	waiting connectStore // GitHub accounts that wait for their owner to sign in once
 	links   linkStore    // connecting an outside account to a signed-in person
 	fed     federation   // identity providers for single sign-on and keyless CI
 	sync    syncState    // GitHub sync coordination
@@ -847,6 +848,7 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("POST /api/auth/cli/poll", a.api(false, a.handleCLIPoll))
 	mux.HandleFunc("GET /api/auth/cli/info", a.api(true, a.handleCLIInfo))
 	mux.HandleFunc("GET /api/me/identities", a.api(true, a.handleIdentities))
+	mux.HandleFunc("GET /api/auth/connect", a.api(false, a.handleConnectInfo))
 	mux.HandleFunc("POST /api/me/identities/github", a.api(true, a.handleIdentityLink))
 	mux.HandleFunc("DELETE /api/me/identities/{provider}", a.api(true, a.handleIdentityDelete))
 	mux.HandleFunc("POST /api/auth/cli/approve", a.api(true, a.handleCLIApprove))
@@ -857,6 +859,7 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("POST /api/me/2fa/setup", a.api(true, a.handle2FASetup))
 	mux.HandleFunc("POST /api/me/2fa/enable", a.api(true, a.handle2FAEnable))
 	mux.HandleFunc("POST /api/me/2fa/disable", a.api(true, a.handle2FADisable))
+	mux.HandleFunc("POST /api/me/2fa/codes", a.api(true, a.handle2FACodes))
 	mux.HandleFunc("GET /api/invites/{token}", a.api(false, a.handleInviteInfo))
 	mux.HandleFunc("POST /api/invites/{token}/accept", a.api(true, a.handleInviteAccept))
 
@@ -867,6 +870,7 @@ func (a *App) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("PATCH "+oo, a.api(true, a.handleOrgUpdate))
 	mux.HandleFunc("DELETE "+oo, a.api(true, a.handleOrgDelete))
 	mux.HandleFunc("POST "+oo+"/invites", a.api(true, a.handleInviteCreate))
+	mux.HandleFunc("POST "+oo+"/remind-2fa", a.api(true, a.handleRemind2FA))
 	mux.HandleFunc("DELETE "+oo+"/invites/{id}", a.api(true, a.handleInviteDelete))
 	mux.HandleFunc("PATCH "+oo+"/members/{uid}", a.api(true, a.handleMemberUpdate))
 	mux.HandleFunc("DELETE "+oo+"/members/{uid}", a.api(true, a.handleMemberDelete))

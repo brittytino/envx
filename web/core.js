@@ -232,7 +232,7 @@ function problem(e, org) {
   if ([502, 503, 504].includes(e.status)) return waitFor(['down', 'envx is taking a short break', 'The server is starting again or being updated. That usually takes less than a minute, and nothing is lost.']);
   if (e.why === 'need_2fa') return S.me?.two_factor
     ? scene('phone', 'Sign in again with your code', `${name} asks for two-factor. You have it, but this sign-in didn’t use it.`, btn('Sign in again', () => signOut(location.hash), 'primary'), calm)
-    : scene('phone', 'Turn on two-factor first', `${name} asks everybody for two-factor. It takes a minute and needs an authenticator app on your phone.`, linkBtn('/account', 'Set it up', 'shield', 'primary'), calm);
+    : scene('phone', 'Turn on two-factor first', `${name} asks everybody for two-factor. It takes a minute and needs an authenticator app on your phone.`, linkBtn('/account?go=2fa', 'Set it up', 'shield', 'primary'), calm);
   if (e.why === 'need_sso') return scene('door', 'Sign in with ' + (sso?.name || 'single sign-on'), `${name} only lets people in who signed in with ${sso?.name || 'single sign-on'}.`, sso ? btn('Continue with ' + sso.name, () => { sessionStorage.setItem('envx.next', location.hash.slice(1)); location.href = '/api/auth/sso/start'; }, 'primary') : goHome(), calm);
   if (e.why === 'session_old') return scene('door', 'Please sign in again', e.message, btn('Sign in again', () => signOut(location.hash), 'primary'), calm);
   if (e.why === 'ip') return scene('wall', 'Not from this network', e.message + ' Connect to the company network or VPN and try again.', [retry(), goHome()], red);
@@ -241,7 +241,7 @@ function problem(e, org) {
   if (e.status === 403) return scene('locked', 'You can’t open this', [h('p', null, e.message + '.'), h('p', null, 'An admin of the organization can give you access.')], goHome(), red);
   if (e.status && e.status < 500) return scene('broken', 'That didn’t work', e.message + '.', [retry(), goHome()], red);
   return scene('broken', 'Something broke', [h('p', null, e.status ? 'The server had a problem with this page. Your variables are not affected.' : 'This page has a problem. Loading it again often helps. Your variables are not affected.'),
-    h('details', null, h('summary', null, 'Details to report'), h('pre', null, [e.status ? 'Server error ' + e.status : e.name, e.message, herePath()].filter(Boolean).join('\n')))], [btn('Load again', () => location.reload(), 'primary', 'due'), goHome()], red);
+    h('details', null, h('summary', null, 'Details to report'), h('pre', null, [e.status ? 'Server error ' + e.status : e.name, e.message, herePath()].filter(Boolean).join('\n'))), h('p', { class: 'small' }, 'It keeps happening? ', outLink(REPO + '/issues/new?template=bug.yml', null, 'Report it'), ', without any secrets.')], [btn('Load again', () => location.reload(), 'primary', 'due'), goHome()], red);
 }
 // The server can't be reached: look again by itself, soon at first and then less often, and open the page as soon as it is back.
 function waitFor([art, title, text]) {

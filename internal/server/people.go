@@ -4,7 +4,9 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/brittytino/envx/internal/hosting"
 )
@@ -379,4 +381,37 @@ func (a *App) removeMember(p *Principal, org *Org, u *User, revoke, mark bool) (
 	}
 	a.audit(p, org.ID, "", "member.remove", u.Email, strings.Join(detail, ", "))
 	return len(flag), nil
+}
+
+// POST /api/orgs/{org}/remind-2fa sends one friendly e-mail to everybody without two-factor, at most once a week.
+func (a *App) handleRemind2FA(w http.ResponseWriter, r *http.Request, p *Principal) error {
+	org, _, err := a.orgAdmin(p, r)
+	if err != nil {
+		return err
+	}
+	if !a.emailEnabled() {
+		return errf(400, "this server can't send e-mail yet; the server administrator can set it up")
+	}
+	people, err := a.people(org)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, m := range people {
+		if !m.TwoFactor && !m.Disabled && !slices.Contains(m.SignIn, "sso") {
+			ids = append(ids, m.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return errf(400, "everybody has two-factor on already")
+	}
+	if !a.rl.allow("remind2fa:"+org.ID, 1, 7*24*time.Hour) {
+		return errf(429, "a reminder went out in the last seven days. Give people a little time")
+	}
+	for l := range slices.Chunk(ids, 50) { // as many as mailUsers takes at once
+		a.mailUsers(l, "Protect your account with a second step", p.User.Email+" asks everybody in "+org.Name+" to turn on two-factor.\n\nIt takes a minute: open envx, go to Your account, choose Two-factor and scan the code with an authenticator app on your phone. After that, a stolen password alone doesn't open your account.\n")
+	}
+	a.audit(p, org.ID, "", "member.remind", org.Slug, fmt.Sprintf("two-factor, %d people", len(ids)))
+	writeJSON(w, 200, map[string]int{"sent": len(ids)})
+	return nil
 }

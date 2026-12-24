@@ -21,6 +21,7 @@ func (a *App) routesInsights(mux *http.ServeMux) {
 	const o = "/api/orgs/{org}"
 	mux.HandleFunc("GET "+o+"/insights", a.api(true, a.handleInsights))
 	mux.HandleFunc("GET "+o+"/due", a.api(true, a.handleDue))
+	mux.HandleFunc("GET "+o+"/activity", a.api(true, a.handleActivity))
 }
 
 const day = int64(86400)
