@@ -843,10 +843,13 @@ func TestRepositoryRenamedOrReplaced(t *testing.T) {
 		t.Helper()
 		gh.reset()
 		c.put(200, c.owner, "main", map[string]string{"A": why})
-		waitFor(t, why, func() bool { return statesOf(c.tc, c.admin, c.p) == "error" })
-		s := list(c.expect(200, c.admin, "GET", c.p+"/github", nil), "targets")[0]["last_status"].(string)
-		if _, w := gh.count(); w != 0 || !strings.Contains(s, text) {
-			t.Fatal(why, w, s)
+		// the state alone may still be the error of the step before, so wait for the message
+		waitFor(t, why, func() bool {
+			s := list(c.expect(200, c.admin, "GET", c.p+"/github", nil), "targets")[0]["last_status"].(string)
+			return strings.Contains(s, text)
+		})
+		if _, w := gh.count(); w != 0 {
+			t.Fatal(why, w)
 		}
 	}
 	gh.set(func() { gh.repoName = "stranger/store" })
