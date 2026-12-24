@@ -2,7 +2,7 @@
 
 What each version added, newest first. To update, run the command you installed envx with again. Your data is converted by itself.
 
-## Next
+## v0.7.0 (24 December 2026)
 
 - **GitHub sign-in connects by itself.** Press *Continue with GitHub* with an account that envx doesn't know yet, sign in with your password once, and GitHub is enough from then on. Before, envx only said that sign-up is by invitation.
 - **Activity in numbers:** a radar of what your organization did, compared with the period before, events per day, when people work, and the most active people and projects. Click any of it to see its events in the log.
