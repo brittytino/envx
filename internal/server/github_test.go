@@ -117,7 +117,7 @@ func (f *fakeGitHub) get(m map[string]string, k string) (string, bool) {
 
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 400; i++ {
 		if cond() {
 			return
 		}

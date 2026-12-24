@@ -293,7 +293,8 @@ func TestSyncSendsOnlyWhatChanged(t *testing.T) {
 
 func TestSyncSurvivesRestart(t *testing.T) {
 	gh := newFakeGitHub(t)
-	cfg := Config{DataDir: t.TempDir(), Signup: "invite", GitHubAPI: gh.srv.URL, SyncDelay: time.Second}
+	// The queue counts in whole seconds, so a delay of one second can be over at once. Three leave at least two.
+	cfg := Config{DataDir: t.TempDir(), Signup: "invite", GitHubAPI: gh.srv.URL, SyncDelay: 3 * time.Second}
 	open := func() (*App, *tc) {
 		app, h, err := New(cfg, fstest.MapFS{"index.html": {Data: []byte("ok")}})
 		if err != nil {
